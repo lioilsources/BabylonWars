@@ -14,7 +14,7 @@ const pureBoundary = {
 export default tseslint.config(
   { ignores: ['dist/**', 'node_modules/**', 'public/**'] },
   ...tseslint.configs.recommended,
-  { files: ['src/sim/**', 'src/voxel/**', 'src/gen/**'], rules: pureBoundary },
+  { files: ['src/sim/**', 'src/voxel/**', 'src/gen/**', 'src/net/**'], rules: pureBoundary },
   {
     files: ['src/sim/**'],
     rules: {

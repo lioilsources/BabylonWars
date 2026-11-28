@@ -142,6 +142,19 @@ describe('Match (M0)', () => {
     expect(crashes).toEqual([]);
   }, 60_000);
 
+  it('loď ze sítě se netiká a zásahy ji zatím míjí (autorita až v M4)', () => {
+    const { m } = duel(2);
+    const r = m.addRemote('Ana', 2)!;
+    r.sim.ship.pos.x = 0; r.sim.ship.pos.y = 500; r.sim.ship.pos.z = 30;
+    const f = emptyInput();
+    f.fire = true; f.thrust = 1;
+    for (let i = 0; i < 120; i++) m.tick(f, 1, TICK_DT);
+    expect(r.sim.ship.pos).toEqual({ x: 0, y: 500, z: 30 });
+    expect(r.sim.ship.hp).toBe(100);
+    expect(r.remote).toBe(true);
+    expect(m.remove(r.id)).toBe(true);
+  });
+
   it('boti: strop lodí a úklid', () => {
     const w = emptyWorld();
     const m = new Match(w, new Sim(w, { x: 0, y: 500, z: 0, yaw: 0 }, 'sub', 'free'));

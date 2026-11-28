@@ -20,6 +20,8 @@ export interface CommandContext {
   /** /bot: přidá boty u nejbližšího ostrova; vrací počet přidaných */
   addBots(count: number, ally: boolean): number;
   clearBots(): number;
+  /** /room: undefined = nová místnost (nebo stav, když už v nějaké jsem), 'off' = odejít */
+  room(arg: string | undefined): void;
   species: readonly string[];
   /** chatbridge: '' = vypnout; vrací stav */
   setBridge(url: string | null): string;
@@ -105,6 +107,10 @@ const COMMANDS: Record<string, { help: () => string; run: Handler }> = {
       const added = ctx.addBots(n, ally);
       ctx.say(added ? t(ally ? 'bot.addedAlly' : 'bot.added', added) : t('bot.full'));
     },
+  },
+  room: {
+    help: () => t('cmd.room'),
+    run: (args, ctx) => ctx.room(args[0]),
   },
   bridge: {
     help: () => t('cmd.bridge'),

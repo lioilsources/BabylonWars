@@ -22,6 +22,8 @@ export interface MatchShip {
   team: Team;
   readonly sim: Sim;
   readonly bot: Bot | null;
+  /** loď hráče ze sítě: stav nastavuje síť, simulace ji netiká a zásahy zatím neřeší (M4) */
+  readonly remote: boolean;
   kills: number;
   deaths: number;
 }
@@ -35,6 +37,8 @@ export type MatchEvent =
   | { type: 'left'; id: number };
 
 export const MAX_SHIPS = 9;
+/** hráči ze sítě mají místo navíc vedle botů (místnost jich pustí nejvýš 8) */
+const NET_PLAYERS = 7;
 export const KILL_POINTS = 100;
 
 export class Match {
@@ -45,20 +49,33 @@ export class Match {
   private botInput = emptyInput();
 
   constructor(private world: WorldQuery, readonly local: Sim, name = 'YOU', team: Team = 1) {
-    this.ships.set(this.localId, { id: this.localId, name, team, sim: local, bot: null, kills: 0, deaths: 0 });
+    this.ships.set(this.localId, { id: this.localId, name, team, sim: local, bot: null, remote: false, kills: 0, deaths: 0 });
   }
 
   get localShip(): MatchShip { return this.ships.get(this.localId)!; }
 
+  get remoteCount(): number { let n = 0; for (const s of this.ships.values()) if (s.remote) n++; return n; }
+
   /** Bot kroužící kolem ostrova; null = plno */
   addBot(isl: Island, team: Team, mode: ShipMode = 'space', control: ControlPreset = 'direct'): MatchShip | null {
-    if (this.ships.size >= MAX_SHIPS) return null;
+    if (this.ships.size - this.remoteCount >= MAX_SHIPS) return null;
     const id = this.nextId++;
     // každý bot jinde na kružnici a střídavě oběma směry
     const a = id * 2.399;
     const sp = frameSpawn(isl, isl.x + Math.sin(a) * 1000, isl.z + Math.cos(a) * 1000);
     const sim = new Sim(this.world, sp, mode, control, this.local.seed);
-    const ship: MatchShip = { id, name: `BOT ${id - 1}`, team, sim, bot: new Bot(isl, this.local.seed, id % 2 ? 1 : -1), kills: 0, deaths: 0 };
+    const ship: MatchShip = { id, name: `BOT ${id - 1}`, team, sim, bot: new Bot(isl, this.local.seed, id % 2 ? 1 : -1), remote: false, kills: 0, deaths: 0 };
+    this.ships.set(id, ship);
+    this.events.push({ type: 'joined', id });
+    return ship;
+  }
+
+  /** Loď hráče ze sítě (pozici a natočení nastavuje NetSession) */
+  addRemote(name: string, team: Team = 1): MatchShip | null {
+    if (this.ships.size >= MAX_SHIPS + NET_PLAYERS) return null;
+    const id = this.nextId++;
+    const sim = new Sim(this.world, { x: 0, y: 0, z: 0, yaw: 0 }, 'fighter', 'direct', this.local.seed);
+    const ship: MatchShip = { id, name, team, sim, bot: null, remote: true, kills: 0, deaths: 0 };
     this.ships.set(id, ship);
     this.events.push({ type: 'joined', id });
     return ship;
@@ -80,7 +97,7 @@ export class Match {
   tick(inp: InputFrame, horizonTilt: number, dt: number): void {
     this.local.tick(inp, horizonTilt, dt);
     for (const s of this.ships.values()) {
-      if (s.id === this.localId) continue;
+      if (s.id === this.localId || s.remote) continue;
       const f = this.botInput;
       if (s.bot && !s.sim.dead) s.bot.think(s.sim.ship, f, dt, this.world.isSolid);
       else { f.aimDX = 0; f.aimDY = 0; f.thrust = 0; f.roll = 0; f.fire = false; }
@@ -97,7 +114,7 @@ export class Match {
 
   /** Nepřátelé si navzájem ublíží; vlastní tým a vlastní loď ne */
   private hostile(a: MatchShip, b: MatchShip): boolean {
-    return a.id !== b.id && (a.team === 0 || a.team !== b.team);
+    return a.id !== b.id && !a.remote && !b.remote && (a.team === 0 || a.team !== b.team);
   }
 
   private bulletHits(dt: number): void {

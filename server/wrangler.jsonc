@@ -1,0 +1,18 @@
+// Místnosti BabylonWars: Worker + Durable Object `Room` (plán 01, M1).
+// Nasazení: GitHub Actions (.github/workflows/rooms.yml), ručně `npm run deploy`.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "babylonwars-rooms",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "durable_objects": {
+    "bindings": [{ "name": "ROOMS", "class_name": "Room" }]
+  },
+  // free plán umí jen Durable Objects nad SQLite
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
+  "vars": {
+    // odkud se smí hra připojit: Pages, iOS a Android (Capacitor), vývoj
+    "ALLOWED_ORIGINS": "https://lioilsources.github.io,capacitor://localhost,https://localhost,http://localhost:5173,http://localhost:4173"
+  },
+  "observability": { "enabled": true }
+}

@@ -26,6 +26,8 @@ export interface Settings {
   stats: boolean;
   /** chatbridge (Twitch chat → hra); prázdné = vypnuto */
   bridgeUrl: string;
+  /** jméno v místnosti; prázdné = vygeneruje se při prvním spuštění */
+  pilotName: string;
 }
 
 export const TUNING = {
@@ -64,7 +66,7 @@ export const defaults = (): Settings => ({
   mode: 'sub', control: 'free', horizonTilt: 1, subTilt: 0.3, view: 'chase', zoom: 0,
   quality: isTouch ? 'low' : 'high', mouseSens: 0.0022, invertY: false,
   lang: defaultLang(), music: true, musicVolume: 0.6, sfxVolume: 0.8,
-  headlight: true, radar: true, attitude: true, stats: false, bridgeUrl: '',
+  headlight: true, radar: true, attitude: true, stats: false, bridgeUrl: '', pilotName: '',
 });
 
 export function loadSettings(): Settings {
