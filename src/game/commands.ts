@@ -17,6 +17,9 @@ export interface CommandContext {
   startRace(): boolean;
   stopRace(): boolean;
   spawnMonster(species: string): boolean;
+  /** /bot: přidá boty u nejbližšího ostrova; vrací počet přidaných */
+  addBots(count: number, ally: boolean): number;
+  clearBots(): number;
   species: readonly string[];
   /** chatbridge: '' = vypnout; vrací stav */
   setBridge(url: string | null): string;
@@ -90,6 +93,17 @@ const COMMANDS: Record<string, { help: () => string; run: Handler }> = {
     help: () => t('cmd.monster'),
     run: (args, ctx) => {
       if (!ctx.spawnMonster((args[0] ?? '').toLowerCase())) ctx.say(t('cmd.monsters', ctx.species.join(', ')));
+    },
+  },
+  bot: {
+    help: () => t('cmd.bot'),
+    run: (args, ctx) => {
+      const a = args.map((x) => x.toLowerCase());
+      if (a[0] === 'off') { ctx.say(t('bot.cleared', ctx.clearBots())); return; }
+      const ally = a.includes('ally');
+      const n = Math.max(1, Math.min(8, parseInt(a.find((x) => /^\d+$/.test(x)) ?? '1', 10)));
+      const added = ctx.addBots(n, ally);
+      ctx.say(added ? t(ally ? 'bot.addedAlly' : 'bot.added', added) : t('bot.full'));
     },
   },
   bridge: {

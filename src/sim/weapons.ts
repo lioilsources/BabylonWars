@@ -23,6 +23,9 @@ export const WEAPON = {
   DRILL_DELAY: 0.6,      // nabíjení začne až po pauze v palbě
   DRILL_MIN: 0.2,        // novou dávku nejde začít s téměř prázdnou nádrží
   TUNNEL_BACKSET: 2,     // začátek kapsle kus před povrchem (plné ústí)
+  HIT_RADIUS: 2.5,       // zásah lodi: koule kolem středu (model má rozpětí ~5 m)
+  GUN_DAMAGE: 8,         // trup 100 → 13 zásahů
+  DRILL_DAMAGE: 4,       // vrták není zbraň
   DEBRIS_MAX: 140,
 } as const;
 

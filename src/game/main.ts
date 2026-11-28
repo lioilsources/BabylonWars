@@ -11,7 +11,7 @@ import { SceneInstrumentation } from '@babylonjs/core/Instrumentation/sceneInstr
 import { SetMissingSideEffectWarningsEnabled } from '@babylonjs/core/Misc/devTools';
 
 import { parseSeed } from '../gen/lcg';
-import { frameSpawn, islandForCell, spawnPosNear } from '../gen/islands';
+import { frameSpawn, islandForCell, nearestIsland, spawnPosNear } from '../gen/islands';
 import { TICK_DT } from '../sim/constants';
 import { Creatures, SPECIES, SPECIES_NAMES, type Species } from '../sim/creatures';
 import { cameraAttitude, headingAngle, type ShipMode } from '../sim/flight';
@@ -20,6 +20,7 @@ import { WEAPON } from '../sim/weapons';
 import { emptyInput } from '../sim/input';
 import { qaxis, qcopy, qslerp, quat, vec3, type Quat, type Vec3 } from '../sim/math';
 import { Sim } from '../sim/sim';
+import { Match } from '../sim/match';
 import type { WorldQuery } from '../sim/world-query';
 import { VoxelWorld } from '../voxel/world';
 import { carveAlong, carveCapsule } from '../voxel/carve';
@@ -31,6 +32,7 @@ import { ChunkRenderer } from './chunk-renderer';
 import { Console } from './commands';
 import { CreaturesView } from './entities/creatures-view';
 import { createFighter } from './entities/fighter';
+import { ShipsView, TEAM_COLOR } from './entities/ships-view';
 import { Debris } from './fx/debris';
 import { Effects } from './fx/effects';
 import { Particles } from './fx/particles';
@@ -153,6 +155,8 @@ async function boot(): Promise<void> {
   };
   const home = islandForCell(0, 0, seed)!;
   const sim = new Sim(query, frameSpawn(home), settings.mode, settings.control, seed);
+  // víc lodí (boti, později síť); místní Sim tiká uvnitř beze změny
+  const match = new Match(query, sim);
 
   const prevPos: Vec3 = vec3(); const prevAtt: Quat = quat();
   const snapPrev = (): void => { const p = sim.ship.pos; prevPos.x = p.x; prevPos.y = p.y; prevPos.z = p.z; qcopy(prevAtt, sim.ship.att); };
@@ -162,6 +166,7 @@ async function boot(): Promise<void> {
   const hudRoot = document.getElementById('hud')!;
   if (isTouch) hudRoot.classList.add('touch');
   const hud = new Hud(hudRoot, seed);
+  const shipsView = new ShipsView(fighter, hudRoot, match);
   const map = new WorldMap(hudRoot, seed);
   const input = new InputManager();
   // 6DoF nemá „nahoru“: kamera vždy s plným náklonem lodi
@@ -235,6 +240,13 @@ async function boot(): Promise<void> {
     },
     stopRace: () => sim.stopRace(),
     species: SPECIES_NAMES,
+    addBots: (n, ally) => {
+      const near = nearestIsland(sim.ship.pos.x, sim.ship.pos.z, seed)?.isl ?? home;
+      let added = 0;
+      for (let i = 0; i < n && match.addBot(near, ally ? 1 : 2); i++) added++;
+      return added;
+    },
+    clearBots: () => match.clearBots(),
     setBridge: (url) => {
       if (url !== null) { settings.bridgeUrl = url; save(); chat.connect(url); }
       return chat.active ? t('chat.status', settings.bridgeUrl, chat.status) : t('chat.none');
@@ -356,6 +368,9 @@ async function boot(): Promise<void> {
       else blips.push({ x: c.pos.x, z: c.pos.z, color: '#ff6a50', size: 7 });
     }
     if (sim.race) blips.push({ x: sim.race.rabbit.pos.x, z: sim.race.rabbit.pos.z, color: '#ffd75e', size: 9 });
+    for (const sh of match.ships.values()) {
+      if (sh.id !== match.localId && !sh.sim.dead) blips.push({ x: sh.sim.ship.pos.x, z: sh.sim.ship.pos.z, color: TEAM_COLOR[sh.team], size: 8 });
+    }
     return blips;
   };
 
@@ -365,7 +380,15 @@ async function boot(): Promise<void> {
   let acc = 0;
   const rPos = vec3(), rAtt = quat(), camAtt = quat(), tmp = vec3();
   const wv = new Vector3();
-  let statT = 0, frames = 0, worstMs = 0, fxT = 0, ringT = 0;
+  let statT = 0, frames = 0, worstMs = 0, fxT = 0, ringT = 0, hitT = 0;
+  const shipRespawned = new Set<number>();
+  const toScreen = (x: number, y: number, z: number): { x: number; y: number } | null => {
+    const cp = rig.camera.globalPosition, fwd = rig.camera.getDirection(Vector3.Forward(scene.useRightHandedSystem));
+    if ((x - cp.x) * fwd.x + (y - cp.y) * fwd.y + (z - cp.z) * fwd.z <= 0) return null;
+    wv.set(x, y, z);
+    const p = Vector3.TransformCoordinates(wv, scene.getTransformMatrix());
+    return { x: ((p.x + 1) / 2) * canvas.clientWidth, y: ((1 - p.y) / 2) * canvas.clientHeight };
+  };
 
   engine.runRenderLoop(() => {
     const dt = Math.min(engine.getDeltaTime() / 1000, 0.25);
@@ -375,10 +398,11 @@ async function boot(): Promise<void> {
     input.poll();
     for (let k = 0; k < ticks; k++) {
       snapPrev();
+      shipsView.snap();
       input.frameTicks(frame, k, ticks, TICK_DT);
-      sim.tick(frame, tilt());
+      match.tick(frame, tilt(), TICK_DT);
       creatures.step(TICK_DT, sim.ship.pos);
-      for (const b of sim.weapons.bullets) if (b.alive) effects.tracer(b.x, b.y, b.z);
+      for (const sh of match.ships.values()) for (const b of sh.sim.weapons.bullets) if (b.alive) effects.tracer(b.x, b.y, b.z);
       fxT += TICK_DT;
       if (sim.race && fxT >= 0.1) {
         const r = sim.race.rabbit.pos;
@@ -413,6 +437,25 @@ async function boot(): Promise<void> {
     }
     sim.events.length = 0;
     if (respawned) { snapPrev(); chunks.dirty = true; }
+    // ostatní lodě: jen to, co je vidět a slyšet (hlášky a závod patří místní lodi)
+    shipRespawned.clear();
+    for (const m of match.events) {
+      if (m.type === 'ship') {
+        const e = m.e;
+        if (e.type === 'explode') { explodeVoxels(e.x, e.y, e.z, e.r); audio.play('dw_impact_crash', hearGain(e.x, e.y, e.z, 400)); }
+        else if (e.type === 'shot') { audio.play('dw_shot', 0.5 * hearGain(e.x, e.y, e.z, 300), 0.05); effects.muzzle(e.x, e.y, e.z); }
+        else if (e.type === 'impact') boreTunnel(e.x, e.y, e.z, e.dx, e.dy, e.dz, e.r, e.len);
+        else if (e.type === 'crash') { const q = match.ships.get(m.id)?.sim.ship.pos; if (q) audio.play('dw_impact_crash', 0.6 * hearGain(q.x, q.y, q.z, 300)); }
+        else if (e.type === 'respawned') shipRespawned.add(m.id);
+      } else if (m.type === 'hit') {
+        effects.muzzle(m.x, m.y, m.z);
+        if (m.by === match.localId) { hitT = 0.12; audio.play('dw_impact_crash', 0.25, 0.2); }
+      } else if (m.type === 'kill') {
+        const by = match.ships.get(m.by), tg = match.ships.get(m.target);
+        if (by && tg) konsole.say(t('bot.kill', by.name, tg.name));
+      }
+    }
+    match.events.length = 0;
 
     // interpolace mezi dvěma posledními stavy simulace
     const alpha = acc / TICK_DT, s = sim.ship;
@@ -434,6 +477,7 @@ async function boot(): Promise<void> {
       rabbit.rotationQuaternion!.set(r.att.x, r.att.y, r.att.z, r.att.w);
     }
     creaturesView.update(creatures.list);
+    shipsView.update(alpha, rig.camera.globalPosition, toScreen, shipRespawned);
 
     qaxis(tmp, rAtt, 2);
     mats.setHeadlight(settings.headlight && !sim.dead, rPos.x + tmp.x * 2, rPos.y + tmp.y * 2, rPos.z + tmp.z * 2, tmp.x, tmp.y, tmp.z);
@@ -455,6 +499,8 @@ async function boot(): Promise<void> {
     // zaměřovač podle zbraně: vrták = oranžový kruh, oblouk ukazuje nádrž
     const drill = sim.weapons.weapon === 'drill';
     aimEl.classList.toggle('drill', drill);
+    hitT = Math.max(0, hitT - dt);
+    aimEl.classList.toggle('hit', hitT > 0);
     touch?.setWeapon(drill);
     touch?.setRollVisible(s.mode !== 'sub' || settings.control === 'direct');
     if (drill) aimEl.style.setProperty('--charge', sim.weapons.drill.toFixed(2));
@@ -475,7 +521,7 @@ async function boot(): Promise<void> {
           `${(frames / statT).toFixed(0)} FPS · max ${worstMs.toFixed(0)} ms · ${instr.drawCallsCounter.current} DC\n`
           + `${((chunks.stats.quads * 2 + impostors.triangles) / 1000).toFixed(0)}k tri · ${chunks.stats.meshes} meshů · ${impostors.count} impostorů`
           + ` · fronta ${chunks.stats.queued}+${chunks.stats.running} · job ${chunks.stats.jobMs.toFixed(1)} ms\n`
-          + `${creatures.count} tvorů · ${particles.count} částic · ${debris.count} sutin · ${world.edits.size} editací\n`
+          + `${creatures.count} tvorů · ${shipsView.count} lodí · ${particles.count} částic · ${debris.count} sutin · ${world.edits.size} editací\n`
           + `${engine.getRenderWidth()}×${engine.getRenderHeight()} · ${settings.quality} · ${audio.format}${gamepad.connected ? ' · gamepad' : ''}`;
       }
       statT = 0; frames = 0; worstMs = 0; chunks.stats.uploadMs = 0;
@@ -510,7 +556,7 @@ async function boot(): Promise<void> {
   }
 
   addEventListener('resize', () => engine.resize());
-  (window as unknown as { bw: unknown }).bw = { engine, scene, sim, chunks, impostors, settings, input, instr, world, audio, map, panel, creatures, particles, debris, chat };
+  (window as unknown as { bw: unknown }).bw = { engine, scene, sim, match, chunks, impostors, settings, input, instr, world, audio, map, panel, creatures, particles, debris, chat };
 }
 
 boot().catch((e) => {
