@@ -162,6 +162,14 @@ Postup a ruční kroky v účtech: [`docs/release.md`](docs/release.md).
 
 Brána F0 splněna (cíl ≥ 30 FPS na `low`), měřeno na verzi F3.
 
+## Multiplayer (plán `Prompts/01-PLAN-multiplayer.md`)
+
+M0, víc lodí v simulaci (zatím bez sítě): `Match` drží místní loď a další lodě,
+každou jako vlastní `Sim`; střely zasahují cizí lodě (kanón 8, vrták 4 z trupu
+100), spoluhráč zásah nedostane, sestřel dává body. `/bot [1–8] [ally]` přidá
+cvičné lodě kroužící kolem nejbližšího ostrova (červené = soupeř, modré =
+spojenec, `/bot off` je uklidí): jmenovka s trupem nad lodí, tečka na radaru.
+
 ## Vývoj
 
 ```sh
