@@ -1,8 +1,13 @@
 // Klient místnosti bez sítě: přihlášení, ping, posílání vlastního stavu
 // a stopy ostatních hráčů. Hra (src/game/net/) mu dává transport a čas.
-// Sám od sebe nic neposílá, když je v místnosti sám (místnost pak spí).
+// Sám od sebe nic neposílá, když je v místnosti sám (místnost pak spí);
+// výjimkou jsou úpravy světa, ty musí do logu i tak.
+// Úpravy: hra je vykope hned a předá sem (edit); jedou se stavem, potvrdí je
+// ozvěna z místnosti. Nepotvrzené se po výpadku pošlou znovu (dvojí vykopání
+// nevadí). Cizí úpravy čekají v `incoming`, než je hra vykope.
 import { Clock } from './clock';
-import { decodeSnap, encodeState, STATE_SIZE, type NetState } from './codec';
+import { decodeEdits, decodeSnap, encodeEdit, encodeState, MSG_EDITS, type NetState, type OutEdit } from './codec';
+import type { EditOp } from './edits';
 import { Track } from './interp';
 import { NET, PROTO, type ClientMsg, type ServerMsg } from './protocol';
 import type { Quat, Vec3 } from '../sim/math';
@@ -11,6 +16,8 @@ export interface Transport { send(data: string | ArrayBuffer): void }
 
 export type ClientEvent =
   | { type: 'welcome'; id: number; seed: number }
+  /** místnost má jiný log úprav než ten, co hra drží: zahoď vlastní úpravy (cizí pak přijdou v incoming) */
+  | { type: 'reset' }
   | { type: 'joined'; id: number; name: string }
   | { type: 'left'; id: number }
   | { type: 'error'; code: string };
@@ -22,7 +29,17 @@ export class RoomClient {
   readonly peers = new Map<number, Peer>();
   readonly clock = new Clock();
   readonly events: ClientEvent[] = [];
-  readonly stats = { sentBytes: 0, recvBytes: 0, snaps: 0, states: 0 };
+  readonly stats = { sentBytes: 0, recvBytes: 0, snaps: 0, states: 0, edits: 0 };
+  /** cizí úpravy k vykopání (po pořadí z místnosti) */
+  readonly incoming: EditOp[] = [];
+  /** verze logu úprav a kolik z něj máme (seq poslední) */
+  epoch = 0;
+  seq = 0;
+  private editsTotal = 0;
+  private nextCid = 1;
+  private unacked = new Map<number, EditOp>();
+  private outbox: OutEdit[] = [];
+  private lastEdit = -Infinity;
   private lastSend = -Infinity;
   private lastPing = -Infinity;
   private pings = 0;
@@ -41,13 +58,15 @@ export class RoomClient {
   opened(): void {
     this.id = 0;
     this.peers.clear();
-    this.out({ t: 'hello', proto: PROTO, name: this.name, seed: this.seed });
+    this.outbox = [...this.unacked].map(([cid, op]) => ({ cid, op }));
+    this.out({ t: 'hello', proto: PROTO, name: this.name, seed: this.seed, epoch: this.epoch, since: this.seq });
     this.ping();
   }
 
   receive(data: string | ArrayBuffer): void {
     this.stats.recvBytes += typeof data === 'string' ? data.length : data.byteLength;
     if (typeof data !== 'string') {
+      if (data.byteLength && new DataView(data).getUint8(0) === MSG_EDITS) { this.edits(data); return; }
       const snap = decodeSnap(data);
       if (!snap) return;
       this.stats.snaps++;
@@ -72,6 +91,15 @@ export class RoomClient {
       case 'welcome':
         this.id = m.id;
         this.events.push({ type: 'welcome', id: m.id, seed: m.seed });
+        this.editsTotal = m.edits;
+        if (m.epoch !== this.epoch) {
+          // jiný log: hra zahodí své úpravy; nepotvrzené vlastní vykope znovu
+          this.epoch = m.epoch;
+          this.seq = 0;
+          this.events.push({ type: 'reset' });
+          this.incoming.length = 0;
+          this.incoming.push(...this.unacked.values());
+        }
         for (const p of m.players) this.addPeer(p.id, p.name);
         break;
       case 'join': this.addPeer(m.id, m.name); break;
@@ -88,13 +116,62 @@ export class RoomClient {
     const now = this.now();
     // prvních 5 pingů rychle (rychlá synchronizace hodin), pak každé 2 s
     if (now - this.lastPing >= (this.pings < 5 ? 300 : NET.PING_MS)) this.ping();
-    if (!this.joined || !this.clock.synced || !state || this.peers.size === 0 || now - this.lastSend < NET.SEND_MS) return;
-    // pevný rytmus 10 Hz nezávisle na snímcích obrazovky; po pauze znovu od teď
-    this.lastSend = now - this.lastSend > 2 * NET.SEND_MS ? now : this.lastSend + NET.SEND_MS;
-    this.stats.states++;
-    // vždy nový buffer: transport ho smí odeslat později (nesdílet)
-    this.tr.send(encodeState(state, this.clock.toRoom(now)));
-    this.stats.sentBytes += STATE_SIZE;
+    if (!this.joined) return;
+    if (this.clock.synced && state && this.peers.size > 0 && now - this.lastSend >= NET.SEND_MS) {
+      // pevný rytmus 10 Hz nezávisle na snímcích obrazovky; po pauze znovu od teď
+      this.lastSend = now - this.lastSend > 2 * NET.SEND_MS ? now : this.lastSend + NET.SEND_MS;
+      this.stats.states++;
+      // vždy nový buffer: transport ho smí odeslat později (nesdílet)
+      this.send(encodeState(state, this.clock.toRoom(now), this.takeEdits()));
+    } else if (this.outbox.length && now - this.lastEdit >= NET.SEND_MS) {
+      this.lastEdit = now;
+      this.send(encodeEdit(this.takeEdits()));
+    }
+  }
+
+  /** Úprava, kterou hra právě vykopala; false = log místnosti je plný (nekopej) */
+  edit(op: EditOp): boolean {
+    if (this.full) return false;
+    const cid = this.nextCid++;
+    this.unacked.set(cid, op);
+    this.outbox.push({ cid, op });
+    this.stats.edits++;
+    return true;
+  }
+
+  /** Log místnosti je plný: terén „ztvrdl“ */
+  get full(): boolean { return Math.max(this.seq, this.editsTotal) + this.unacked.size >= NET.EDIT_CAP; }
+
+  /** Nepotvrzené vlastní úpravy (po výpadku se pošlou znovu) */
+  get pending(): number { return this.unacked.size; }
+
+  /** Stav spojení předaný novému klientovi po výpadku (log, nepotvrzené úpravy) */
+  adopt(prev: RoomClient): void {
+    this.epoch = prev.epoch; this.seq = prev.seq; this.editsTotal = prev.editsTotal;
+    this.nextCid = prev.nextCid; this.unacked = prev.unacked;
+    this.incoming.push(...prev.incoming);
+  }
+
+  private takeEdits(): OutEdit[] { return this.outbox.splice(0, 32); }
+
+  private edits(data: ArrayBuffer): void {
+    const e = decodeEdits(data);
+    if (!e) return;
+    e.list.forEach((x, i) => {
+      const seq = e.first + i;
+      if (seq <= this.seq) return; // už máme (dohánění se překrylo)
+      this.seq = seq;
+      this.editsTotal = Math.max(this.editsTotal, seq);
+      // vlastní: už vykopané, jen potvrzení (cizí nebo starší vlastní se
+      // vykope — dvakrát vykopaná díra je pořád stejná díra)
+      if (x.author === this.id && this.unacked.delete(x.cid)) return;
+      this.incoming.push(x.op);
+    });
+  }
+
+  private send(buf: ArrayBuffer): void {
+    this.tr.send(buf);
+    this.stats.sentBytes += buf.byteLength;
   }
 
   /** Pozice a natočení hráče v čase vykreslení; false = zatím nic */

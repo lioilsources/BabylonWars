@@ -13,6 +13,29 @@ Plán: [`Prompts/01-PLAN-multiplayer.md`](../Prompts/01-PLAN-multiplayer.md). Ta
   `/room off` odejde. Odkaz `…/?room=KÓD` připojí rovnou. Místnost drží svět
   (seed) prvního hráče; kdo přijde s jiným, hra se načte znovu s jejím.
 
+## Společný svět (M2)
+
+- Díry v terénu (kráter, tunel vrtáku, výbuch lodi, tunely závodu) jsou
+  operace s kvantovanými souřadnicemi (1/8 m, `src/net/edits.ts`).
+- Autor díru vykope hned a operaci pošle se stavem lodi. Místnost ji očísluje
+  do logu a pošle všem, autorovi jako potvrzení.
+- Kopání jen maže nody, takže na pořadí nezáleží a dvojí vykopání nevadí.
+  Proto autor nemusí čekat na potvrzení a nepotvrzené operace se po výpadku
+  spojení pošlou znovu.
+- Díra se počítá z přesného pohledu na svět (`VoxelWorld.exact`): nenačtený
+  chunk se vygeneruje na místě stejně jako ve workeru, takže výsledek nezávisí
+  na tom, co má hráč načtené.
+- Pozdní příchozí (a hráč po výpadku) dostane log od místa, kde skončil
+  (`epoch` + `since` v `hello`). Hra ho dohání po 200 operacích za snímek.
+- Log se ukládá do SQLite objektu místnosti nejpozději po 5 s a při odchodu
+  hráče, jeden řádek na uložení. Přežije nasazení Workeru.
+- Se stejným seedem log zůstává i v prázdné místnosti; první hráč s jiným
+  seedem začne nový svět. Při vstupu do místnosti hra zahodí díry vykopané
+  o samotě.
+- Strop 30 000 operací na místnost; pak terén „ztvrdne“ (`/room` ukáže
+  „plno“ v přehledu výkonu). Místnost pustí nejvýš 20 operací za sekundu
+  na hráče (dávka 64).
+
 ## První nasazení (ruční kroky v účtu)
 
 1. Účet Cloudflare (free plán stačí). V dashboardu **Workers & Pages** jednou

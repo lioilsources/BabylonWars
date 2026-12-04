@@ -1,7 +1,9 @@
 // Hra v místnosti: WebSocket ↔ RoomClient ↔ Match. Hráči z místnosti jsou
 // v Matchi jako vzdálené lodě; jejich pozici a natočení nastavuje frame()
-// z interpolace (RoomClient.sample). Spadlé spojení se znovu připojí.
+// z interpolace (RoomClient.sample). Spadlé spojení se znovu připojí
+// a dožene log úprav světa.
 import { FLAG_BOOST, FLAG_DEAD, MODES, newNetState } from '../../net/codec';
+import type { EditOp } from '../../net/edits';
 import { parseRoomCode, roomCode } from '../../net/protocol';
 import { RoomClient } from '../../net/room-client';
 import type { Match } from '../../sim/match';
@@ -15,7 +17,14 @@ export interface NetHost {
   say(key: NetMsg, ...args: (string | number)[]): void;
   /** místnost má jiný svět: načti hru znovu s jejím seedem */
   reloadWithSeed(seed: number, code: string): void;
+  /** cizí úpravy světa (po pořadí z místnosti) */
+  applyEdits(ops: EditOp[]): void;
+  /** místnost má jiný log: zahoď vlastní úpravy světa */
+  resetEdits(): void;
 }
+
+/** kolik cizích úprav vykopat za snímek (dohánění logu nezamrzne hru) */
+const EDITS_PER_FRAME = 200;
 
 export type NetMsg = 'joining' | 'online' | 'joined' | 'left' | 'lost' | 'retry' | 'failed' | 'proto' | 'full' | 'off';
 
@@ -66,12 +75,22 @@ export class NetSession {
     const ws = new WebSocket(`${this.url}/room/${this.code}`);
     ws.binaryType = 'arraybuffer';
     const client = new RoomClient({ send: (d) => { if (ws.readyState === WebSocket.OPEN) ws.send(d); } }, this.name, () => performance.now(), this.host.seed);
+    // po výpadku: log a nepotvrzené úpravy jedou dál
+    if (this.client) client.adopt(this.client);
     this.ws = ws;
     this.client = client;
     ws.onopen = () => client.opened();
     ws.onmessage = (e) => client.receive(e.data as string | ArrayBuffer);
     ws.onclose = () => this.closed();
     ws.onerror = () => { /* onclose přijde vzápětí */ };
+  }
+
+  /**
+   * Úprava světa, kterou chce hra vykopat. Mimo místnost vždy smí; v místnosti
+   * jde do logu a false znamená plný log (terén ztvrdl, nekopej).
+   */
+  edit(op: EditOp): boolean {
+    return this.client ? this.client.edit(op) : true;
   }
 
   private closed(): void {
@@ -99,6 +118,8 @@ export class NetSession {
         this.status = 'online';
         this.retry = 0;
         this.host.say('online', this.code, c.peers.size + 1);
+      } else if (e.type === 'reset') {
+        this.host.resetEdits();
       } else if (e.type === 'joined') {
         const ship = this.host.match.addRemote(e.name);
         if (ship) this.shipOf.set(e.id, ship.id);
@@ -116,6 +137,7 @@ export class NetSession {
       }
     }
     c.events.length = 0;
+    if (c.incoming.length) this.host.applyEdits(c.incoming.splice(0, EDITS_PER_FRAME));
 
     const me = this.host.match.local;
     const s = me.ship, st = this.state;
@@ -148,6 +170,7 @@ export class NetSession {
     if (this.status === 'off' || !c) return '';
     const rtt = Number.isFinite(c.clock.rtt) ? `${c.clock.rtt.toFixed(0)} ms` : '—';
     return `room ${this.code} · ${this.status} · ${c.peers.size + 1} hráčů · rtt ${rtt} · zpoždění ${c.delay.toFixed(0)} ms`
+      + ` · úpravy ${c.seq}${c.pending ? ` (+${c.pending})` : ''}${c.full ? ' plno' : ''}`
       + ` · ↑${(c.stats.sentBytes / 1024).toFixed(0)} ↓${(c.stats.recvBytes / 1024).toFixed(0)} kB`;
   }
 }

@@ -6,7 +6,7 @@
 // Čisté: bez DOM, WebSocketu a Babylonu — běží v prohlížeči i ve Workeru.
 
 /** Zvyš při každé nekompatibilní změně zpráv; starší klient dostane chybu `proto` */
-export const PROTO = 1;
+export const PROTO = 2;
 
 export const NET = {
   SEND_MS: 100,          // klient posílá stav 10× za sekundu
@@ -22,6 +22,11 @@ export const NET = {
   EXTRAPOLATE_MAX: 250,  // ms: při výpadku nejdéle tak dlouho dopředu
   PING_MS: 2000,
   MAX_PLAYERS: 8,
+  EDIT_CAP: 30_000,      // úprav světa na místnost (~1 MB logu); pak terén „ztvrdne“
+  EDIT_BURST: 64,        // úprav najednou (start závodu vykope víc tunelů)…
+  EDIT_REFILL_MS: 50,    // …dlouhodobě nejvýš 20 za sekundu (vrták ~9, kanón ~7)
+  EDIT_SAVE_MS: 5000,    // log se ukládá nejpozději po tolika ms (a při odchodu posledního)
+  EDIT_REPLAY: 1000,     // úprav v jedné zprávě při dohánění logu
   NAME_MAX: 24,
 } as const;
 
@@ -43,11 +48,17 @@ export function parseRoomCode(raw: string | null | undefined): string | null {
 
 export type ClientMsg =
   /** seed = svět klienta; první hráč určí svět místnosti */
-  | { t: 'hello'; proto: number; name: string; seed: number }
+  /**
+   * seed = svět klienta; první hráč určí svět místnosti. epoch + since =
+   * kterou verzi logu úprav klient zná a kolik z ní už má (po výpadku spojení
+   * dostane jen zbytek)
+   */
+  | { t: 'hello'; proto: number; name: string; seed: number; epoch?: number; since?: number }
   | { t: 'ping'; c: number };
 
 export type ServerMsg =
-  | { t: 'welcome'; id: number; proto: number; seed: number; players: { id: number; name: string }[] }
+  /** edits = délka logu úprav; epoch se mění se světem (jiný seed → nový log) */
+  | { t: 'welcome'; id: number; proto: number; seed: number; epoch: number; edits: number; players: { id: number; name: string }[] }
   | { t: 'join'; id: number; name: string }
   | { t: 'leave'; id: number }
   | { t: 'pong'; c: number; s: number }

@@ -23,7 +23,8 @@ import { Sim } from '../sim/sim';
 import { Match } from '../sim/match';
 import type { WorldQuery } from '../sim/world-query';
 import { VoxelWorld } from '../voxel/world';
-import { carveAlong, carveCapsule } from '../voxel/carve';
+import type { CarveResult } from '../voxel/carve';
+import { alongOp, applyOp, capsuleOp, EDIT_Q, type EditOp } from '../net/edits';
 import { newSweep, sweepSphere } from '../voxel/sweep';
 import { NODES } from '../voxel/registry';
 import { AudioSys, impactMaterial, type LoopSound } from './audio';
@@ -298,6 +299,23 @@ async function boot(): Promise<void> {
       u.searchParams.set('room', code);
       location.replace(u);
     },
+    applyEdits: (ops) => {
+      const dirty = new Set<string>();
+      for (const op of ops) {
+        const res = applyOp(world.exact, op);
+        if (!res.batch.length) continue;
+        for (const k of world.setNodes(res.batch)) dirty.add(k);
+        // cizí díra naživo (ne dohánění logu): sutina a zvuk, když je slyšet
+        const x = op.pts[0] / EDIT_Q, y = op.pts[1] / EDIT_Q, z = op.pts[2] / EDIT_Q;
+        const g = ops.length <= 4 ? hearGain(x, y, z, 250) : 0;
+        if (g > 0) {
+          debris.spawn(res.removed, x, y, z, 3 + Math.floor(op.r / EDIT_Q * 2));
+          audio.play(`dw_impact_${removedMaterial(res.removed)}`, g);
+        }
+      }
+      if (dirty.size) chunks.invalidate(dirty);
+    },
+    resetEdits: () => chunks.invalidate(world.edits.clear()),
   });
   const roomParam = params.get('room');
   if (roomParam !== null && net.configured && !net.join(roomParam)) konsole.say(t('net.badCode'));
@@ -361,17 +379,24 @@ async function boot(): Promise<void> {
     const p = rig.camera.globalPosition;
     return Math.max(0, 1 - Math.hypot(x - p.x, y - p.y, z - p.z) / max);
   };
+  // Úpravy světa: kvantovaná operace, vykopaná z přesného pohledu na svět
+  // (net/edits.ts) — v místnosti jde do logu, ostatní ji vykopou stejně
+  const NO_CARVE: CarveResult = { batch: [], removed: [] };
+  const dig = (op: EditOp): CarveResult => {
+    if (!net.edit(op)) return NO_CARVE; // log místnosti je plný: terén ztvrdl
+    const res = applyOp(world.exact, op);
+    if (res.batch.length) chunks.invalidate(world.setNodes(res.batch));
+    return res;
+  };
   const boreTunnel = (x: number, y: number, z: number, dx: number, dy: number, dz: number, R: number, L: number): void => {
     const B = WEAPON.TUNNEL_BACKSET;
-    const res = carveCapsule(world, x - dx * B, y - dy * B, z - dz * B, x + dx * L, y + dy * L, z + dz * L, R);
-    if (res.batch.length) chunks.invalidate(world.setNodes(res.batch));
+    const res = dig(capsuleOp(x - dx * B, y - dy * B, z - dz * B, x + dx * L, y + dy * L, z + dz * L, R));
     debris.spawn(res.removed, x, y, z, 3 + Math.floor(R * 2), { x: dx, y: dy, z: dz });
     effects.fireBurst(x, y, z);
     if (res.removed.length) audio.play(`dw_impact_${removedMaterial(res.removed)}`, hearGain(x, y, z, 250));
   };
   const explodeVoxels = (x: number, y: number, z: number, r: number): void => {
-    const res = carveCapsule(world, x, y, z, x, y, z, r);
-    if (res.batch.length) chunks.invalidate(world.setNodes(res.batch));
+    const res = dig(capsuleOp(x, y, z, x, y, z, r));
     debris.spawn(res.removed, x, y, z, 3 + Math.floor(r * 2));
     effects.fireBurst(x, y, z);
   };
@@ -466,7 +491,7 @@ async function boot(): Promise<void> {
       else if (e.type === 'explode') { explodeVoxels(e.x, e.y, e.z, e.r); audio.play('dw_impact_crash', 1); }
       else if (e.type === 'shot') { audio.play('dw_shot', 0.5, 0.05); effects.muzzle(e.x, e.y, e.z); }
       else if (e.type === 'impact') boreTunnel(e.x, e.y, e.z, e.dx, e.dy, e.dz, e.r, e.len);
-      else if (e.type === 'carve') { const res = carveAlong(world, e.pts, e.r); if (res.batch.length) chunks.invalidate(world.setNodes(res.batch)); }
+      else if (e.type === 'carve') dig(alongOp(e.pts, e.r));
       else if (e.type === 'race_end') {
         konsole.say(e.ok ? t('race.finished', formatTime(e.time), e.cp, e.cpTotal, e.score) : t('race.failed'));
       }
