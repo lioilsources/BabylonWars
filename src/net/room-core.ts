@@ -1,7 +1,13 @@
 // Místnost bez sítě: přijímá zprávy od spojení, ohlídá stav každého hráče
-// (žetony, čas) a hned ho přepošle ostatním jako snímek s jedním hráčem. Worker (server/) ji jen obaluje WebSockety; testy ji pouští
-// přes falešný transport. V M4+ sem přibude autorita (životy, vlajka, skóre).
-import { decodeState, encodeSnap, newNetState, stateBody, type SnapEntry } from './codec';
+// (žetony, čas) a hned ho přepošle ostatním jako snímek s jedním hráčem.
+// Úpravy světa očísluje do logu, pošle všem (autorovi jako potvrzení)
+// a pozdnímu příchozímu přehraje log. Worker (server/) ji jen obaluje
+// WebSockety a úložištěm; testy ji pouští přes falešný transport.
+// V M4+ sem přibude autorita (životy, vlajka, skóre).
+import {
+  decodeEditBlock, decodeState, encodeEdits, encodeSnap, logEntry, MSG_EDIT, MSG_STATE, newNetState, stateBody,
+  type InEdit, type SnapEntry,
+} from './codec';
 import { cleanName, NET, PROTO, type ClientMsg, type ServerMsg } from './protocol';
 
 export interface RoomIO {
@@ -16,6 +22,16 @@ interface Player {
   t: number;
   /** žetony pro stavy (STATE_BURST, doplňuje se po STATE_REFILL_MS) */
   tokens: number; refill: number;
+  /** žetony pro úpravy světa (EDIT_BURST, doplňuje se po EDIT_REFILL_MS) */
+  etokens: number; erefill: number;
+}
+
+/** Trvalé úložiště místnosti (Durable Object: SQLite); bez něj jen v paměti */
+export interface RoomStore {
+  load(): { seed: number; epoch: number; log: Uint8Array[] } | null;
+  /** nový svět: zahodí log */
+  reset(seed: number, epoch: number): void;
+  append(entries: readonly Uint8Array[]): void;
 }
 
 /** Co si spojení pamatuje přes hibernaci objektu (serializeAttachment) */
@@ -27,8 +43,18 @@ export class RoomCore {
   /** svět místnosti: seed prvního hráče, platí, dokud v ní někdo je */
   private seed: number | null = null;
   private scratch = newNetState();
+  /** log úprav světa; seq = index + 1 */
+  private log: Uint8Array[] = [];
+  private epoch = 0;
+  private saved = 0;
+  private lastSave = -Infinity;
 
-  constructor(private io: RoomIO, private now: () => number) {}
+  constructor(private io: RoomIO, private now: () => number, private store?: RoomStore, private rand = Math.random) {
+    const d = store?.load();
+    if (d) { this.seed = d.seed; this.epoch = d.epoch; this.log = d.log; this.saved = d.log.length; }
+  }
+
+  get edits(): number { return this.log.length; }
 
   /** Nové spojení; vrací jeho id (hráčem je až po hello) */
   open(): number {
@@ -47,7 +73,8 @@ export class RoomCore {
   }
 
   private blank(id: number, name: string, hello: boolean): Player {
-    return { id, name, hello, body: null, t: -Infinity, tokens: NET.STATE_BURST, refill: this.now() };
+    const now = this.now();
+    return { id, name, hello, body: null, t: -Infinity, tokens: NET.STATE_BURST, refill: now, etokens: NET.EDIT_BURST, erefill: now };
   }
 
   attachment(id: number): PlayerAttachment | null {
@@ -62,7 +89,17 @@ export class RoomCore {
     const p = this.players.get(id);
     if (!p) return;
     if (typeof data === 'string') { this.control(p, data); return; }
-    if (!p.hello) return;
+    if (!p.hello || !data.byteLength) return;
+    const type = new DataView(data).getUint8(0);
+    if (type !== MSG_STATE && type !== MSG_EDIT) return;
+    const edits = decodeEditBlock(data);
+    if (!edits) return;
+    if (edits.length) this.edit(p, edits);
+    this.save(false);
+    if (type === MSG_STATE) this.state(p, data);
+  }
+
+  private state(p: Player, data: ArrayBuffer): void {
     const now = this.now();
     const add = Math.floor((now - p.refill) / NET.STATE_REFILL_MS);
     if (add > 0) { p.tokens = Math.min(NET.STATE_BURST, p.tokens + add); p.refill += add * NET.STATE_REFILL_MS; }
@@ -85,6 +122,48 @@ export class RoomCore {
     if (!p) return;
     this.players.delete(id);
     if (p.hello) this.broadcast({ t: 'leave', id }, id);
+    this.save(true);
+  }
+
+  /** Úpravy od hráče: do logu (do stropu a podle žetonů) a všem včetně autora */
+  private edit(p: Player, list: InEdit[]): void {
+    const now = this.now();
+    const add = Math.floor((now - p.erefill) / NET.EDIT_REFILL_MS);
+    if (add > 0) { p.etokens = Math.min(NET.EDIT_BURST, p.etokens + add); p.erefill += add * NET.EDIT_REFILL_MS; }
+    const first = this.log.length + 1, accepted: Uint8Array[] = [];
+    for (const e of list) {
+      if (this.log.length >= NET.EDIT_CAP || p.etokens < 1) break;
+      p.etokens--;
+      const entry = logEntry(p.id, e.cid, e.op);
+      this.log.push(entry);
+      accepted.push(entry);
+    }
+    if (!accepted.length) return;
+    const buf = encodeEdits(first, accepted);
+    for (const o of this.players.values()) if (o.hello) this.io.send(o.id, buf);
+  }
+
+  private save(force: boolean): void {
+    if (!this.store || this.log.length <= this.saved) return;
+    const now = this.now();
+    if (!force && now - this.lastSave < NET.EDIT_SAVE_MS) return;
+    this.store.append(this.log.slice(this.saved));
+    this.saved = this.log.length;
+    this.lastSave = now;
+  }
+
+  private newWorld(seed: number): void {
+    this.seed = seed;
+    this.epoch = 1 + Math.floor(this.rand() * 0xfffffffe);
+    this.log = [];
+    this.saved = 0;
+    this.store?.reset(seed, this.epoch);
+  }
+
+  /** Přehraje log od `since` (dohánění po výpadku nebo pozdní příchod) */
+  private replay(id: number, since: number): void {
+    for (let i = since; i < this.log.length; i += NET.EDIT_REPLAY)
+      this.io.send(id, encodeEdits(i + 1, this.log.slice(i, i + NET.EDIT_REPLAY)));
   }
 
   private control(p: Player, raw: string): void {
@@ -96,9 +175,15 @@ export class RoomCore {
     if (this.count >= NET.MAX_PLAYERS) { this.reject(p.id, 'full'); return; }
     p.name = cleanName(m.name);
     p.hello = true;
-    if (this.seed === null || this.count === 1) this.seed = Number.isSafeInteger(m.seed) ? m.seed : 0;
+    if (this.seed === null || this.count === 1) {
+      // první hráč určí svět; se stejným seedem log úprav zůstává
+      const seed = Number.isSafeInteger(m.seed) ? m.seed : 0;
+      if (seed !== this.seed || !this.epoch) this.newWorld(seed);
+    }
     const others = [...this.players.values()].filter((o) => o.hello && o.id !== p.id).map((o) => ({ id: o.id, name: o.name }));
-    this.send(p.id, { t: 'welcome', id: p.id, proto: PROTO, seed: this.seed!, players: others });
+    this.send(p.id, { t: 'welcome', id: p.id, proto: PROTO, seed: this.seed!, epoch: this.epoch, edits: this.log.length, players: others });
+    const since = m.epoch === this.epoch && Number.isSafeInteger(m.since) && m.since! >= 0 ? Math.min(m.since!, this.log.length) : 0;
+    this.replay(p.id, since);
     this.broadcast({ t: 'join', id: p.id, name: p.name }, p.id);
   }
 

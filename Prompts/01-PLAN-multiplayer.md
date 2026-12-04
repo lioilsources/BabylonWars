@@ -436,6 +436,11 @@ Log úprav s pořadím, pozdní připojení, sdílená monstra, společný závo
 **Akceptace:** dva hráči vykopou tunel a oba jím proletí; třetí se připojí
 později a vidí stejné díry; `test/net.test.ts` potvrdí shodný `EditStore`
 u všech klientů při 20 % ztrát a 200 ms zpoždění.
+**Stav:** první část M2 (log úprav, pozdní připojení, uložení logu) hotové, viz
+`docs/multiplayer.md`. Oproti §4.2 autor díru vykope hned, ne až po
+potvrzení: kopání jen maže, operace jsou komutativní a idempotentní.
+WebSocket zprávy neztrácí, „ztráty“ v testu (`test/edits.test.ts`) jsou
+výpadky spojení (~20 % času). Zbývá druhá část M2: sdílená monstra a společný závod.
 
 ### M2b — Rozdělená obrazovka (S–M, volitelné)
 Dva gamepady, dvě kamery, dvojí HUD. Jen desktop.

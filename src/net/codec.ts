@@ -2,11 +2,21 @@
 //   pos f32×3 · vel f32×3 · att i16×4 (×32767) · mode u8 · flags u8 · hp u8
 // Klient → místnost: [u8 MSG_STATE][f64 čas][tělo] — čas = odesílatelův odhad
 //   hodin místnosti (kolísání sítě se tak nepropíše do pozice)
+//   + volitelně blok úprav (viz níže), ať úpravy nestojí zprávu navíc
 // Místnost → klient: [u8 MSG_SNAP][f64 čas místnosti][u8 n] + n × [u16 id][f64 čas stavu][tělo]
+//
+// Úpravy světa (edits.ts):
+//   blok úprav od klienta: [u8 n] + n × ([u32 cid][operace]); cid = pořadí u autora
+//   klient → místnost: MSG_STATE + blok, nebo [u8 MSG_EDIT] + blok (když stav nejde)
+//   místnost → klient: [u8 MSG_EDITS][u32 první seq][u16 n] + n × záznam,
+//     záznam = [u16 autor][u32 cid][operace] (stejný tvar jako v logu místnosti)
 import type { Quat, Vec3 } from '../sim/math';
+import { opLength, opSize, readOp, writeOp, type EditOp } from './edits';
 
 export const MSG_STATE = 1;
 export const MSG_SNAP = 2;
+export const MSG_EDIT = 3;
+export const MSG_EDITS = 4;
 export const STATE_BODY = 35;
 export const STATE_SIZE = 1 + 8 + STATE_BODY;
 const ENTRY = 2 + 8 + STATE_BODY;
@@ -53,17 +63,114 @@ function readBody(dv: DataView, o: number, s: NetState): NetState {
 const finite = (s: NetState): boolean =>
   [s.pos.x, s.pos.y, s.pos.z, s.vel.x, s.vel.y, s.vel.z].every(Number.isFinite);
 
-export function encodeState(s: NetState, t: number, out = new ArrayBuffer(STATE_SIZE)): ArrayBuffer {
+export interface OutEdit { cid: number; op: EditOp }
+
+const blockSize = (edits: readonly OutEdit[]): number => edits.reduce((n, e) => n + 4 + opSize(e.op), 1);
+
+function writeBlock(dv: DataView, o: number, edits: readonly OutEdit[]): void {
+  dv.setUint8(o++, edits.length);
+  for (const e of edits) { dv.setUint32(o, e.cid, true); o = writeOp(dv, o + 4, e.op); }
+}
+
+/** Stav lodi, případně s blokem úprav (nejvýš 255) */
+export function encodeState(s: NetState, t: number, edits: readonly OutEdit[] = []): ArrayBuffer {
+  const out = new ArrayBuffer(STATE_SIZE + (edits.length ? blockSize(edits) : 0));
   const dv = new DataView(out);
   dv.setUint8(0, MSG_STATE);
   dv.setFloat64(1, t, true);
   writeBody(dv, 9, s);
+  if (edits.length) writeBlock(dv, STATE_SIZE, edits);
   return out;
 }
 
-/** Stav od klienta; null = špatná délka, typ nebo nekonečná čísla */
+/** Samotné úpravy (když se stav neposílá, např. hráč je v místnosti sám) */
+export function encodeEdit(edits: readonly OutEdit[]): ArrayBuffer {
+  const out = new ArrayBuffer(1 + blockSize(edits));
+  const dv = new DataView(out);
+  dv.setUint8(0, MSG_EDIT);
+  writeBlock(dv, 1, edits);
+  return out;
+}
+
+export interface InEdit { cid: number; op: Uint8Array }
+
+/**
+ * Blok úprav od klienta (za stavem nebo za MSG_EDIT). Prázdné pole = žádný;
+ * null = poškozený (celou zprávu zahoď).
+ */
+export function decodeEditBlock(buf: ArrayBuffer): InEdit[] | null {
+  const dv = new DataView(buf);
+  const type = buf.byteLength ? dv.getUint8(0) : 0;
+  let o = type === MSG_STATE ? STATE_SIZE : type === MSG_EDIT ? 1 : -1;
+  if (o < 0) return null;
+  if (o === buf.byteLength) return type === MSG_STATE ? [] : null;
+  const n = dv.getUint8(o++);
+  const out: InEdit[] = [];
+  for (let i = 0; i < n; i++) {
+    if (o + 4 > buf.byteLength) return null;
+    const len = opLength(dv, o + 4);
+    if (len < 0) return null;
+    out.push({ cid: dv.getUint32(o, true), op: new Uint8Array(buf.slice(o + 4, o + 4 + len)) });
+    o += 4 + len;
+  }
+  return o === buf.byteLength ? out : null;
+}
+
+/** Záznam logu místnosti: [u16 autor][u32 cid][operace] */
+export function logEntry(author: number, cid: number, op: Uint8Array): Uint8Array {
+  const e = new Uint8Array(6 + op.length);
+  const dv = new DataView(e.buffer);
+  dv.setUint16(0, author, true); dv.setUint32(2, cid, true);
+  e.set(op, 6);
+  return e;
+}
+
+/** Spojené záznamy (z úložiště) zpět na jednotlivé; null = poškozené */
+export function splitEntries(bytes: Uint8Array): Uint8Array[] | null {
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const out: Uint8Array[] = [];
+  let o = 0;
+  while (o < bytes.byteLength) {
+    const len = opLength(dv, o + 6);
+    if (len < 0) return null;
+    out.push(bytes.slice(o, o + 6 + len));
+    o += 6 + len;
+  }
+  return out;
+}
+
+export function encodeEdits(first: number, entries: readonly Uint8Array[]): ArrayBuffer {
+  const size = entries.reduce((n, e) => n + e.length, 7);
+  const buf = new ArrayBuffer(size);
+  const dv = new DataView(buf), u8 = new Uint8Array(buf);
+  dv.setUint8(0, MSG_EDITS); dv.setUint32(1, first, true); dv.setUint16(5, entries.length, true);
+  let o = 7;
+  for (const e of entries) { u8.set(e, o); o += e.length; }
+  return buf;
+}
+
+export interface Edits { first: number; list: { author: number; cid: number; op: EditOp }[] }
+
+export function decodeEdits(buf: ArrayBuffer): Edits | null {
+  if (buf.byteLength < 7) return null;
+  const dv = new DataView(buf);
+  if (dv.getUint8(0) !== MSG_EDITS) return null;
+  const n = dv.getUint16(5, true);
+  const list: Edits['list'] = [];
+  let o = 7;
+  for (let i = 0; i < n; i++) {
+    if (o + 6 > buf.byteLength) return null;
+    const op = readOp(dv, o + 6);
+    if (!op) return null;
+    list.push({ author: dv.getUint16(o, true), cid: dv.getUint32(o + 2, true), op });
+    o += 6 + opSize(op);
+  }
+  return o === buf.byteLength ? { first: dv.getUint32(1, true), list } : null;
+}
+
+/** Stav od klienta (blok úprav za ním přečte decodeEditBlock); null = špatná délka, typ nebo nekonečná čísla */
 export function decodeState(buf: ArrayBuffer, out: NetState = newNetState()): { t: number; s: NetState } | null {
-  if (buf.byteLength !== STATE_SIZE) return null;
+  if (buf.byteLength < STATE_SIZE) return null;
   const dv = new DataView(buf);
   if (dv.getUint8(0) !== MSG_STATE) return null;
   const t = dv.getFloat64(1, true);
@@ -72,7 +179,7 @@ export function decodeState(buf: ArrayBuffer, out: NetState = newNetState()): { 
 }
 
 /** Tělo (bez typu a času) pro snímek */
-export const stateBody = (buf: ArrayBuffer): Uint8Array => new Uint8Array(buf.slice(9));
+export const stateBody = (buf: ArrayBuffer): Uint8Array => new Uint8Array(buf.slice(9, STATE_SIZE));
 
 export interface SnapEntry { id: number; t: number; body: Uint8Array }
 
