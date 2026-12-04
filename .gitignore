@@ -3,3 +3,5 @@ dist/
 run/
 .env
 .DS_Store
+.wrangler/
+.dev.vars

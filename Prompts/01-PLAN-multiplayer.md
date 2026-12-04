@@ -114,7 +114,7 @@ objekt na free plánu. Sloučení snímku pro 8 hráčů je levné; i tak to zm�
 | Živý přenos | Cloudflare Worker + Durable Object `Room`, WebSocket, binární zprávy | žádné NAT problémy, žádná migrace hostitele, telefon v kapse neshodí hru ostatním |
 | Autorita | pohyb vlastní lodi počítá klient; **životy, vlajku, skóre, pořadí úprav světa** drží místnost | let bez zpoždění, a přitom jeden rozhodčí |
 | Pravidla | čistá třída `RoomCore` v `src/net/`, kterou Worker jen obaluje | testy bez sítě; stejný kód poběží u hostitele ve variantě P2P |
-| Synchronizace | snímky 10 Hz + interpolace se zpožděním 150 ms, žádný lockstep | viz §2.1 |
+| Synchronizace | stav 10 Hz s časem odesílatele, místnost ho hned přepošle; interpolace se zpožděním podle sítě (60–400 ms), žádný lockstep | viz §2.1; upraveno v M1 |
 | Svět | log operací (`carve`, `place`, `degrade`) s pořadovým číslem z místnosti | malé zprávy, stejný výsledek všude, pozdní připojení přehraje log |
 | Backend | **jen Cloudflare**: Worker, objekty `Room` a `Lobby`, databáze D1; žádný Supabase | rozhodnutí vlastníka 25. 11.; jeden účet, jedno nasazení, nic se neuspává |
 | Identita | bez účtů: zařízení dostane od Workeru id a podepsaný token, jméno se vygeneruje | nulový práh vstupu; účty až kdyby byly potřeba |
@@ -159,7 +159,7 @@ test/net.test.ts    # 2–8 klientů a RoomCore přes falešný transport se zpo
 | Věc | Kdo rozhoduje | Jak se šíří |
 |---|---|---|
 | Pozice a natočení vlastní lodi | klient | 10× za sekundu, ~32 B |
-| Cizí lodě | nikdo — jen se vykreslují | interpolace 150 ms v minulosti, při výpadku extrapolace nejdéle 250 ms |
+| Cizí lodě | nikdo — jen se vykreslují | interpolace v minulosti (60–400 ms podle naměřeného zpoždění), při výpadku extrapolace nejdéle 250 ms |
 | Výstřel | střelec | událost s časem, ostatní střelu jen kreslí |
 | Zásah lodi | střelec hlásí, místnost ověří (dostřel, kadence, tým, nezranitelnost při výkrutu) | životy ve snímku místnosti |
 | Díra v terénu, pancíř | místnost přidělí pořadí | každý (i autor) aplikuje až po potvrzení; efekt zásahu je hned |
@@ -167,8 +167,9 @@ test/net.test.ts    # 2–8 klientů a RoomCore přes falešný transport se zpo
 | Monstra | jeden klient („správce“, nejdéle připojený) | 5× za sekundu; při odchodu místnost určí dalšího |
 
 Události (výstřel, zásah, úprava světa, povel) jedou **ve stejné zprávě** jako
-stav, takže rozpočet zůstává 10 zpráv za sekundu na hráče. Místnost posílá
-každému jeden sloučený snímek za 100 ms (8 hráčů ≈ 2,5 kB/s dolů).
+stav, takže rozpočet zůstává 10 zpráv za sekundu na hráče. Místnost každý stav
+hned přepošle ostatním (M1: odchozí zprávy se neúčtují a slučování přidávalo až
+100 ms zpoždění); 8 hráčů ≈ 7 × 10 × 55 B ≈ 3,9 kB/s dolů na hráče.
 
 Souřadnice úprav se posílají kvantované (1/8 m, `int32`) a **všichni včetně
 autora** počítají díru z kvantovaných hodnot — jinak se světy rozejdou.

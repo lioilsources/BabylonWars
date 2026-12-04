@@ -8,7 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "lint": "eslint src test scripts",
+    "lint": "eslint src test scripts server/src",
     "gate": "npm run lint && npm run test && npm run build",
     "sync-assets": "tsx scripts/sync-assets.ts",
     "textures": "tsx scripts/build-textures.ts",

@@ -170,6 +170,11 @@ každou jako vlastní `Sim`; střely zasahují cizí lodě (kanón 8, vrták 4 z
 cvičné lodě kroužící kolem nejbližšího ostrova (červené = soupeř, modré =
 spojenec, `/bot off` je uklidí): jmenovka s trupem nad lodí, tečka na radaru.
 
+M1, místnosti přes Cloudflare (Worker + Durable Object, `server/`): `/room` založí
+místnost a vypíše odkaz, `/room KÓD` nebo `?room=KÓD` v adrese se připojí, `/room off`
+odejde. Hráči se zatím jen vidí (volný let, bez zásahů). Nasazení a ruční kroky
+v účtu: [`docs/multiplayer.md`](docs/multiplayer.md).
+
 ## Vývoj
 
 ```sh

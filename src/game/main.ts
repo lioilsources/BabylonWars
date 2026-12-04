@@ -33,6 +33,7 @@ import { Console } from './commands';
 import { CreaturesView } from './entities/creatures-view';
 import { createFighter } from './entities/fighter';
 import { ShipsView, TEAM_COLOR } from './entities/ships-view';
+import { NetSession } from './net/net-session';
 import { Debris } from './fx/debris';
 import { Effects } from './fx/effects';
 import { Particles } from './fx/particles';
@@ -247,6 +248,14 @@ async function boot(): Promise<void> {
       return added;
     },
     clearBots: () => match.clearBots(),
+    room: (arg) => {
+      if (!net.configured) { konsole.say(t('net.none')); return; }
+      if (arg?.toLowerCase() === 'off') { net.leave(); setRoomParam(null); return; }
+      if (arg === undefined && net.status !== 'off') { konsole.say(t('net.status', net.code, net.status) + ' ' + roomLink(net.code)); return; }
+      const code = net.join(arg);
+      if (!code) { konsole.say(t('net.badCode')); return; }
+      setRoomParam(code);
+    },
     setBridge: (url) => {
       if (url !== null) { settings.bridgeUrl = url; save(); chat.connect(url); }
       return chat.active ? t('chat.status', settings.bridgeUrl, chat.status) : t('chat.none');
@@ -264,6 +273,35 @@ async function boot(): Promise<void> {
   const bridgeParam = params.get('bridge');
   if (bridgeParam !== null) { settings.bridgeUrl = bridgeParam; save(); }
   if (settings.bridgeUrl) chat.connect(settings.bridgeUrl);
+
+  // Místnosti (plán 01, M1): ?room=KÓD v adrese nebo /room. Server místností
+  // z buildu (VITE_ROOMS_URL), na zkoušku ?rooms=wss://… v adrese.
+  const ROOMS_URL = (params.get('rooms') ?? (import.meta.env.VITE_ROOMS_URL as string | undefined) ?? '').replace(/\/$/, '');
+  if (!settings.pilotName) { settings.pilotName = `Pilot ${10 + Math.floor(Math.random() * 90)}`; save(); }
+  const roomLink = (code: string): string => {
+    const u = new URL(location.href);
+    u.search = '';
+    u.searchParams.set('room', code);
+    return u.toString();
+  };
+  const setRoomParam = (code: string | null): void => {
+    const u = new URL(location.href);
+    if (code) u.searchParams.set('room', code); else u.searchParams.delete('room');
+    history.replaceState(null, '', u);
+  };
+  const net = new NetSession(ROOMS_URL, settings.pilotName, {
+    match, seed,
+    say: (key, ...args) => konsole.say(t(`net.${key}`, ...(key === 'online' ? [...args, roomLink(net.code)] : args))),
+    reloadWithSeed: (s, code) => {
+      const u = new URL(location.href);
+      u.searchParams.set('seed', String(s));
+      u.searchParams.set('room', code);
+      location.replace(u);
+    },
+  });
+  const roomParam = params.get('room');
+  if (roomParam !== null && net.configured && !net.join(roomParam)) konsole.say(t('net.badCode'));
+  addEventListener('pagehide', () => net.leave(false));
 
   // Úvodní obrazovka: zmizí prvním gestem (zároveň odemkne zvuk)
   const start = document.getElementById('start')!;
@@ -477,6 +515,7 @@ async function boot(): Promise<void> {
       rabbit.rotationQuaternion!.set(r.att.x, r.att.y, r.att.z, r.att.w);
     }
     creaturesView.update(creatures.list);
+    net.frame();
     shipsView.update(alpha, rig.camera.globalPosition, toScreen, shipRespawned);
 
     qaxis(tmp, rAtt, 2);
@@ -522,7 +561,8 @@ async function boot(): Promise<void> {
           + `${((chunks.stats.quads * 2 + impostors.triangles) / 1000).toFixed(0)}k tri · ${chunks.stats.meshes} meshů · ${impostors.count} impostorů`
           + ` · fronta ${chunks.stats.queued}+${chunks.stats.running} · job ${chunks.stats.jobMs.toFixed(1)} ms\n`
           + `${creatures.count} tvorů · ${shipsView.count} lodí · ${particles.count} částic · ${debris.count} sutin · ${world.edits.size} editací\n`
-          + `${engine.getRenderWidth()}×${engine.getRenderHeight()} · ${settings.quality} · ${audio.format}${gamepad.connected ? ' · gamepad' : ''}`;
+          + `${engine.getRenderWidth()}×${engine.getRenderHeight()} · ${settings.quality} · ${audio.format}${gamepad.connected ? ' · gamepad' : ''}`
+          + (net.summary ? `\n${net.summary}` : '');
       }
       statT = 0; frames = 0; worstMs = 0; chunks.stats.uploadMs = 0;
     }
@@ -556,7 +596,7 @@ async function boot(): Promise<void> {
   }
 
   addEventListener('resize', () => engine.resize());
-  (window as unknown as { bw: unknown }).bw = { engine, scene, sim, match, chunks, impostors, settings, input, instr, world, audio, map, panel, creatures, particles, debris, chat };
+  (window as unknown as { bw: unknown }).bw = { engine, scene, sim, match, net, chunks, impostors, settings, input, instr, world, audio, map, panel, creatures, particles, debris, chat };
 }
 
 boot().catch((e) => {

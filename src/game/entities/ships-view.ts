@@ -53,7 +53,8 @@ export class ShipsView {
       let v = this.views.get(ship.id);
       if (!v) v = this.add(ship.id, ship.team);
       if (v.team !== ship.team) { v.team = ship.team; v.mesh.material = this.material(ship.team); v.tag.style.color = TEAM_COLOR[ship.team]; }
-      if (respawned.has(ship.id)) { v.prevPos.x = s.pos.x; v.prevPos.y = s.pos.y; v.prevPos.z = s.pos.z; qcopy(v.prevAtt, s.att); }
+      // hráč ze sítě: pozici už vyhladila interpolace NetSession, tady nic navíc
+      if (ship.remote || respawned.has(ship.id)) { v.prevPos.x = s.pos.x; v.prevPos.y = s.pos.y; v.prevPos.z = s.pos.z; qcopy(v.prevAtt, s.att); }
       const p = v.rPos;
       p.x = v.prevPos.x + (s.pos.x - v.prevPos.x) * alpha;
       p.y = v.prevPos.y + (s.pos.y - v.prevPos.y) * alpha;

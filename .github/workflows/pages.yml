@@ -25,6 +25,8 @@ jobs:
       - run: npm run build
         env:
           BASE_PATH: /${{ github.event.repository.name }}/
+          # server místností (repo variable, veřejná adresa Workeru)
+          VITE_ROOMS_URL: ${{ vars.ROOMS_URL }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist

@@ -33,6 +33,8 @@ jobs:
           java-version: '21'
 
       - name: Web build + Capacitor sync
+        env:
+          VITE_ROOMS_URL: ${{ vars.ROOMS_URL }}
         run: |
           npm ci
           npm run build

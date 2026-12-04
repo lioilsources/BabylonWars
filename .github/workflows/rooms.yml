@@ -1,0 +1,39 @@
+# Nasazení serveru místností (Cloudflare Worker + Durable Object, plán 01).
+# Potřebuje v repu secrets CLOUDFLARE_API_TOKEN a CLOUDFLARE_ACCOUNT_ID
+# (docs/multiplayer.md); bez nich se krok nasazení přeskočí.
+name: Rooms
+
+on:
+  push:
+    branches: [main]
+    paths: ['server/**', 'src/net/**', 'src/sim/math.ts', '.github/workflows/rooms.yml']
+  workflow_dispatch:
+
+concurrency:
+  group: rooms
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci
+        working-directory: server
+      - run: npm run typecheck
+        working-directory: server
+      - name: Deploy
+        if: env.CLOUDFLARE_API_TOKEN != ''
+        run: npx wrangler deploy
+        working-directory: server
+      - name: Bez secrets
+        if: env.CLOUDFLARE_API_TOKEN == ''
+        run: echo "::notice::CLOUDFLARE_API_TOKEN chybí, nasazení přeskočeno (docs/multiplayer.md)"
