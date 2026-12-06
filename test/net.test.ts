@@ -236,7 +236,8 @@ describe('místnost + klienti přes falešnou síť', () => {
     const net = new FakeNet(new Rng(9));
     const a = net.connect('A'), b = net.connect('B');
     net.run(1000, () => {});
-    expect(a.events.map((e) => e.type)).toEqual(['welcome', 'joined']);
+    // reset: první vstup — místnost má svůj log úprav, vlastní díry se zahodí
+    expect(a.events.map((e) => e.type)).toEqual(['welcome', 'reset', 'joined']);
     // svět místnosti = seed prvního hráče (FakeNet posílá 0)
     expect(a.events[0]).toMatchObject({ type: 'welcome', seed: 0 });
     net.disconnect(b);

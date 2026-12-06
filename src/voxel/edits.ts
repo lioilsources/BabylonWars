@@ -58,6 +58,28 @@ export class EditStore {
     return out.length ? Int32Array.from(out) : undefined;
   }
 
+  /** Zahodí všechny editace; vrátí LOD-0 chunky k přestavbě (i sousedy) */
+  clear(): Set<string> {
+    const dirty = new Set<string>();
+    for (const k of this.chunks.keys()) {
+      const [, cx, cy, cz] = k.split(':').map(Number);
+      for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) for (let oz = -1; oz <= 1; oz++)
+        dirty.add(keyStr(cx + ox, cy + oy, cz + oz, 0));
+    }
+    this.chunks.clear();
+    return dirty;
+  }
+
+  /** Obsah jako seřazený seznam „x,y,z=id“ (testy: shoda mezi klienty) */
+  dump(): string[] {
+    const out: string[] = [];
+    for (const [k, m] of this.chunks) {
+      const [, cx, cy, cz] = k.split(':').map(Number);
+      for (const [li, id] of m) out.push(`${cx * CHUNK + li % CHUNK},${cy * CHUNK + fl(li / (CHUNK * CHUNK))},${cz * CHUNK + fl(li / CHUNK) % CHUNK}=${id}`);
+    }
+    return out.sort();
+  }
+
   get size(): number { let n = 0; for (const m of this.chunks.values()) n += m.size; return n; }
 }
 
