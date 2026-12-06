@@ -6,10 +6,11 @@
 // ozvěna z místnosti. Nepotvrzené se po výpadku pošlou znovu (dvojí vykopání
 // nevadí). Cizí úpravy čekají v `incoming`, než je hra vykope.
 import { Clock } from './clock';
-import { decodeEdits, decodeSnap, encodeEdit, encodeState, MSG_EDITS, type NetState, type OutEdit } from './codec';
+import { decodeEdits, decodeMobs, decodeSnap, encodeEdit, encodeState, MSG_EDITS, MSG_MOBS, type NetState, type OutEdit } from './codec';
 import type { EditOp } from './edits';
-import { Track } from './interp';
-import { NET, PROTO, type ClientMsg, type ServerMsg } from './protocol';
+import type { MobSample } from '../sim/creatures';
+import { MobTrack, Track } from './interp';
+import { NET, PROTO, type ClientMsg, type RaceStart, type ServerMsg } from './protocol';
 import type { Quat, Vec3 } from '../sim/math';
 
 export interface Transport { send(data: string | ArrayBuffer): void }
@@ -18,6 +19,9 @@ export type ClientEvent =
   | { type: 'welcome'; id: number; seed: number }
   /** místnost má jiný log úprav než ten, co hra drží: zahoď vlastní úpravy (cizí pak přijdou v incoming) */
   | { type: 'reset' }
+  /** společný závod začne v čase místnosti `at` */
+  | { type: 'race'; from: number; at: number; start: RaceStart }
+  | { type: 'result'; id: number; time: number; cp: number; cpTotal: number }
   | { type: 'joined'; id: number; name: string }
   | { type: 'left'; id: number }
   | { type: 'error'; code: string };
@@ -40,6 +44,8 @@ export class RoomClient {
   private unacked = new Map<number, EditOp>();
   private outbox: OutEdit[] = [];
   private lastEdit = -Infinity;
+  /** monstra od správce (když jím nejsme) */
+  private mobs = new MobTrack();
   private lastSend = -Infinity;
   private lastPing = -Infinity;
   private pings = 0;
@@ -58,6 +64,7 @@ export class RoomClient {
   opened(): void {
     this.id = 0;
     this.peers.clear();
+    this.mobs.clear();
     this.outbox = [...this.unacked].map(([cid, op]) => ({ cid, op }));
     this.out({ t: 'hello', proto: PROTO, name: this.name, seed: this.seed, epoch: this.epoch, since: this.seq });
     this.ping();
@@ -66,7 +73,13 @@ export class RoomClient {
   receive(data: string | ArrayBuffer): void {
     this.stats.recvBytes += typeof data === 'string' ? data.length : data.byteLength;
     if (typeof data !== 'string') {
-      if (data.byteLength && new DataView(data).getUint8(0) === MSG_EDITS) { this.edits(data); return; }
+      const type = data.byteLength ? new DataView(data).getUint8(0) : 0;
+      if (type === MSG_EDITS) { this.edits(data); return; }
+      if (type === MSG_MOBS) {
+        const m = decodeMobs(data);
+        if (m && !this.manager) this.mobs.push(m.t, m.mobs);
+        return;
+      }
       const snap = decodeSnap(data);
       if (!snap) return;
       this.stats.snaps++;
@@ -107,12 +120,14 @@ export class RoomClient {
         if (this.peers.delete(m.id)) this.events.push({ type: 'left', id: m.id });
         break;
       case 'pong': this.clock.sample(m.c, m.s, this.now()); break;
+      case 'race': this.events.push({ type: 'race', from: m.from, at: m.at, start: m.start }); break;
+      case 'result': this.events.push({ type: 'result', id: m.id, time: m.time, cp: m.cp, cpTotal: m.cpTotal }); break;
       case 'error': this.events.push({ type: 'error', code: m.code }); break;
     }
   }
 
-  /** Jednou za snímek: vlastní stav (když je komu) a ping */
-  update(state: NetState | null): void {
+  /** Jednou za snímek: vlastní stav (když je komu), úpravy, ping; správce přibalí monstra */
+  update(state: NetState | null, mobs: readonly MobSample[] | null = null): void {
     const now = this.now();
     // prvních 5 pingů rychle (rychlá synchronizace hodin), pak každé 2 s
     if (now - this.lastPing >= (this.pings < 5 ? 300 : NET.PING_MS)) this.ping();
@@ -120,14 +135,39 @@ export class RoomClient {
     if (this.clock.synced && state && this.peers.size > 0 && now - this.lastSend >= NET.SEND_MS) {
       // pevný rytmus 10 Hz nezávisle na snímcích obrazovky; po pauze znovu od teď
       this.lastSend = now - this.lastSend > 2 * NET.SEND_MS ? now : this.lastSend + NET.SEND_MS;
+      const withMobs = mobs && this.manager && this.stats.states % NET.MOBS_EVERY === 0 ? mobs : null;
       this.stats.states++;
       // vždy nový buffer: transport ho smí odeslat později (nesdílet)
-      this.send(encodeState(state, this.clock.toRoom(now), this.takeEdits()));
+      this.send(encodeState(state, this.clock.toRoom(now), this.takeEdits(), withMobs));
     } else if (this.outbox.length && now - this.lastEdit >= NET.SEND_MS) {
       this.lastEdit = now;
       this.send(encodeEdit(this.takeEdits()));
     }
   }
+
+  /** Správce monster = nejdéle připojený (nejnižší id); sám v místnosti jím je taky */
+  get manager(): boolean {
+    if (!this.joined) return false;
+    for (const id of this.peers.keys()) if (id < this.id) return false;
+    return true;
+  }
+
+  /** Monstra od správce v čase vykreslení (prázdné = zatím nic) */
+  sampleMobs(): MobSample[] {
+    if (!this.clock.synced) return [];
+    const now = this.now();
+    this.stepDelay(now);
+    return this.mobs.sample(this.clock.toRoom(now) - this.delay);
+  }
+
+  /** Založ společný závod (start za RACE_DELAY všem v místnosti) */
+  race(start: RaceStart): void { this.out({ t: 'race', ...start }); }
+
+  /** Dojel jsem společný závod */
+  result(time: number, cp: number, cpTotal: number): void { this.out({ t: 'result', time, cp, cpTotal }); }
+
+  /** Čas místnosti teď (odpočet závodu) */
+  get roomNow(): number { return this.clock.toRoom(this.now()); }
 
   /** Úprava, kterou hra právě vykopala; false = log místnosti je plný (nekopej) */
   edit(op: EditOp): boolean {

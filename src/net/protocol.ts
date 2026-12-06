@@ -6,7 +6,7 @@
 // Čisté: bez DOM, WebSocketu a Babylonu — běží v prohlížeči i ve Workeru.
 
 /** Zvyš při každé nekompatibilní změně zpráv; starší klient dostane chybu `proto` */
-export const PROTO = 2;
+export const PROTO = 3;
 
 export const NET = {
   SEND_MS: 100,          // klient posílá stav 10× za sekundu
@@ -27,6 +27,9 @@ export const NET = {
   EDIT_REFILL_MS: 50,    // …dlouhodobě nejvýš 20 za sekundu (vrták ~9, kanón ~7)
   EDIT_SAVE_MS: 5000,    // log se ukládá nejpozději po tolika ms (a při odchodu posledního)
   EDIT_REPLAY: 1000,     // úprav v jedné zprávě při dohánění logu
+  MOBS_EVERY: 2,         // správce monster je přibalí ke každému 2. stavu (5× za sekundu)
+  RACE_DELAY: 3000,      // ms od /race do startu společného závodu (odpočet)
+  RACE_COOLDOWN: 10_000, // nový společný závod nejdřív po tolika ms
   NAME_MAX: 24,
 } as const;
 
@@ -54,7 +57,13 @@ export type ClientMsg =
    * dostane jen zbytek)
    */
   | { t: 'hello'; proto: number; name: string; seed: number; epoch?: number; since?: number }
-  | { t: 'ping'; c: number };
+  | { t: 'ping'; c: number }
+  /** společný závod: start a kurz trati (trať z nich spočítá každý stejně) */
+  | { t: 'race'; x: number; y: number; z: number; hx: number; hz: number; salt: number }
+  /** dojel jsem závod */
+  | { t: 'result'; time: number; cp: number; cpTotal: number };
+
+export interface RaceStart { x: number; y: number; z: number; hx: number; hz: number; salt: number }
 
 export type ServerMsg =
   /** edits = délka logu úprav; epoch se mění se světem (jiný seed → nový log) */
@@ -62,6 +71,9 @@ export type ServerMsg =
   | { t: 'join'; id: number; name: string }
   | { t: 'leave'; id: number }
   | { t: 'pong'; c: number; s: number }
+  /** závod začne v čase místnosti `at`; všem včetně zakladatele */
+  | { t: 'race'; from: number; at: number; start: RaceStart }
+  | { t: 'result'; id: number; time: number; cp: number; cpTotal: number }
   | { t: 'error'; code: 'proto' | 'full' | 'hello' };
 
 export const cleanName = (n: unknown): string =>

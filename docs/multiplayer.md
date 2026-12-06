@@ -36,6 +36,24 @@ Plán: [`Prompts/01-PLAN-multiplayer.md`](../Prompts/01-PLAN-multiplayer.md). Ta
   „plno“ v přehledu výkonu). Místnost pustí nejvýš 20 operací za sekundu
   na hráče (dávka 64).
 
+## Monstra a společný závod (M2)
+
+- **Monstra** počítá jeden hráč, správce = nejdéle připojený (nejnižší id).
+  - Rodí je u všech hráčů v místnosti a hlavy posílá 5× za sekundu ve stejné
+    zprávě jako svůj stav (21 B na tvora).
+  - Ostatní je kreslí se stejným zpožděním jako lodě. Mezi snímky interpolují
+    lineárně, za posledním nejdéle 250 ms extrapolují. Články těla
+    a efekty si dopočítají sami.
+  - Místnost bere tvory jen od správce. Když odejde, převezme to další;
+    tvorové se při tom narodí znovu.
+  - `/monster` mimo správce vydrží jen do dalšího snímku od správce.
+- **Společný závod:** `/race` v místnosti pošle start a kurz trati místnosti.
+  - Ta všem určí stejný čas startu za 3 s a další závod pustí nejdřív po 10 s.
+  - Každý spočítá stejnou trať (seed + sůl), přeletí na startovní čáru
+    (střídavě vlevo a vpravo po 12 m) a letí za svým zajícem.
+  - Ostatní jsou na trati vidět jako soupeři. Kdo dojede, oznámí čas a ostatní
+    vidí pořadí.
+
 ## První nasazení (ruční kroky v účtu)
 
 1. Účet Cloudflare (free plán stačí). V dashboardu **Workers & Pages** jednou

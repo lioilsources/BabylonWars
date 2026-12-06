@@ -108,6 +108,9 @@ export interface Creature {
 
 export interface FxEvent { fx: Fx; x: number; y: number; z: number; tint: string | null }
 
+/** Tvor ze sítě (hlava; články si dopočítá každý sám) */
+export interface MobSample { id: number; species: number; pos: Vec3; yaw: number; pitch: number; roll: number }
+
 export class Creatures {
   readonly list: Creature[] = [];
   /** efekty k vykreslení (vyprázdní klient) */
@@ -195,44 +198,94 @@ export class Creatures {
     for (let i = this.list.length - 1; i >= 0; i--) if (set.has(this.list[i])) this.list.splice(i, 1);
   }
 
-  step(dt: number, player: Vec3): void {
+  /**
+   * Krok simulace. `others` = další hráči v místnosti (tenhle klient je
+   * správce monster): tvorové se rodí a mizí podle všech hráčů.
+   */
+  step(dt: number, player: Vec3, others: readonly Vec3[] = []): void {
     this.scanT += dt;
-    if (this.scanT >= CREATURE.SCAN_INTERVAL) { this.scanT = 0; this.scan(player); }
+    if (this.scanT >= CREATURE.SCAN_INTERVAL) { this.scanT = 0; this.scan(player, others); }
     for (const c of this.list) {
       switch (c.def.behavior) {
         case 'orbit': this.orbit(c, dt); break;
         case 'worm': this.worm(c, dt); break;
         case 'drift': this.drift(c, dt); break;
-        case 'hover': this.hover(c, dt, player); break;
+        case 'hover': this.hover(c, dt, nearest(c.pos, player, others)); break;
         case 'roam': this.roam(c, dt); break;
       }
-      if (c.segs.length) this.chain(c, dt);
-      if (c.def.fx) {
-        c.fxT += dt;
-        if (c.fxT >= (c.def.fxInterval ?? 0.25)) { c.fxT = 0; this.fx.push({ fx: c.def.fx, x: c.pos.x, y: c.pos.y, z: c.pos.z, tint: c.def.tint }); }
-      }
+      this.after(c, dt);
     }
   }
 
-  private scan(p: Vec3): void {
-    // úklid daleko od hráče (v Luanti je smaže engine mimo aktivní bloky)
+  private after(c: Creature, dt: number): void {
+    if (c.segs.length) this.chain(c, dt);
+    if (c.def.fx) {
+      c.fxT += dt;
+      if (c.fxT >= (c.def.fxInterval ?? 0.25)) { c.fxT = 0; this.fx.push({ fx: c.def.fx, x: c.pos.x, y: c.pos.y, z: c.pos.z, tint: c.def.tint }); }
+    }
+  }
+
+  // --- tvorové ze sítě (monstra řídí jiný hráč — správce) ----------------------
+
+  /** Hlavy ze sítě: chybějící tvory vytvoří, zmizelé smaže */
+  syncRemote(samples: readonly MobSample[]): void {
+    const byId = new Map(this.list.map((c) => [c.id, c]));
+    const seen = new Set<number>();
+    for (const m of samples) {
+      const sp = SPECIES_NAMES[m.species];
+      if (!sp) continue;
+      seen.add(m.id);
+      let c = byId.get(m.id);
+      if (c && c.species !== sp) { this.remove(new Set([c])); c = undefined; }
+      if (!c) {
+        c = this.create(sp, null, m.pos.x, m.pos.y, m.pos.z);
+        // id ze sítě (create přidělil vlastní)
+        c.id = m.id;
+      }
+      c.vel.x = c.vel.y = c.vel.z = 0;
+      c.pos.x = m.pos.x; c.pos.y = m.pos.y; c.pos.z = m.pos.z;
+      c.yaw = m.yaw; c.pitch = m.pitch; c.roll = m.roll;
+    }
+    const gone = new Set(this.list.filter((c) => !seen.has(c.id)));
+    if (gone.size) this.remove(gone);
+  }
+
+  /** Krok bez chování: jen články a efekty (hlavy nastavuje syncRemote) */
+  stepRemote(dt: number): void {
+    for (const c of this.list) this.after(c, dt);
+  }
+
+  /** Všechno pryč (změna správce monster) */
+  clear(): void {
+    this.list.length = 0;
+    this.groups.clear();
+    this.whale = null;
+  }
+
+  private scan(p: Vec3, others: readonly Vec3[]): void {
+    const all = [p, ...others];
+    const minDist = (x: number, y: number, z: number, flat = false): number =>
+      Math.min(...all.map((q) => Math.hypot(x - q.x, flat ? 0 : y - q.y, z - q.z)));
+    // úklid daleko od hráčů (v Luanti je smaže engine mimo aktivní bloky)
     const gone = new Set<Creature>();
     for (const [key, grp] of this.groups) {
       const isl = grp[0]?.island;
-      const far = isl ? Math.hypot(isl.x - p.x, isl.y - p.y, isl.z - p.z) > CREATURE.DESPAWN_DIST : true;
+      const far = isl ? minDist(isl.x, isl.y, isl.z) > CREATURE.DESPAWN_DIST : true;
       if (far) { for (const c of grp) gone.add(c); this.groups.delete(key); }
     }
-    if (this.whale && Math.hypot(this.whale.pos.x - p.x, this.whale.pos.z - p.z) > CREATURE.WHALE_DESPAWN) {
+    if (this.whale && minDist(this.whale.pos.x, 0, this.whale.pos.z, true) > CREATURE.WHALE_DESPAWN) {
       gone.add(this.whale); this.whale = null;
     }
     if (gone.size) this.remove(gone);
 
-    const pcx = Math.floor(p.x / ISLAND_GRID), pcz = Math.floor(p.z / ISLAND_GRID);
-    for (let dx = -CREATURE.CELL_SCAN; dx <= CREATURE.CELL_SCAN; dx++) for (let dz = -CREATURE.CELL_SCAN; dz <= CREATURE.CELL_SCAN; dz++) {
-      const key = `${pcx + dx}:${pcz + dz}`;
-      if (this.groups.has(key)) continue;
-      const isl = cachedIsland(pcx + dx, pcz + dz, this.seed);
-      if (isl && Math.hypot(isl.x - p.x, isl.y - p.y, isl.z - p.z) < CREATURE.SPAWN_DIST) this.spawnCrew(isl, key);
+    for (const q of all) {
+      const pcx = Math.floor(q.x / ISLAND_GRID), pcz = Math.floor(q.z / ISLAND_GRID);
+      for (let dx = -CREATURE.CELL_SCAN; dx <= CREATURE.CELL_SCAN; dx++) for (let dz = -CREATURE.CELL_SCAN; dz <= CREATURE.CELL_SCAN; dz++) {
+        const key = `${pcx + dx}:${pcz + dz}`;
+        if (this.groups.has(key)) continue;
+        const isl = cachedIsland(pcx + dx, pcz + dz, this.seed);
+        if (isl && Math.hypot(isl.x - q.x, isl.y - q.y, isl.z - q.z) < CREATURE.SPAWN_DIST) this.spawnCrew(isl, key);
+      }
     }
     // toulavá velryba: max jedna, vzácně
     if (!this.whale && this.rng.int(1, CREATURE.WHALE_CHANCE) === 1) {
@@ -415,4 +468,14 @@ export class Creatures {
   }
 
   get count(): number { return this.list.length; }
+}
+
+/** Nejbližší hráč k bodu (strážce se dívá na něj) */
+function nearest(at: Vec3, player: Vec3, others: readonly Vec3[]): Vec3 {
+  let best = player, bd = Math.hypot(player.x - at.x, player.y - at.y, player.z - at.z);
+  for (const q of others) {
+    const d = Math.hypot(q.x - at.x, q.y - at.y, q.z - at.z);
+    if (d < bd) { bd = d; best = q; }
+  }
+  return best;
 }

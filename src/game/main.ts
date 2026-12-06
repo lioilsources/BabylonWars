@@ -140,6 +140,8 @@ async function boot(): Promise<void> {
   const effects = new Effects(particles);
   const debris = new Debris(scene, mats.avg, effects, world.isSolid);
   const creatures = new Creatures(world.isSolid, seed);
+  /** pozice cizích hráčů pro správce monster (bez alokace za tik) */
+  const others: { x: number; y: number; z: number }[] = [];
   const homeSpawn = frameSpawn(islandForCell(0, 0, seed)!);
   const chat = new ChatBridge({
     creatures,
@@ -236,6 +238,8 @@ async function boot(): Promise<void> {
     setLang: (l) => { settings.lang = l; onChange('lang'); },
     startRace: () => {
       if (sim.race && !sim.race.finished) return false;
+      // v místnosti: závod pro všechny (start rozešle místnost)
+      if (net.requestRace(sim.raceHere())) return true;
       sim.startRace();
       settings.mode = sim.ship.mode; save();
       return true;
@@ -316,6 +320,19 @@ async function boot(): Promise<void> {
       if (dirty.size) chunks.invalidate(dirty);
     },
     resetEdits: () => chunks.invalidate(world.edits.clear()),
+    mobs: () => creatures.list.map((c) => ({
+      id: c.id, species: SPECIES_NAMES.indexOf(c.species), pos: c.pos, yaw: c.yaw, pitch: c.pitch, roll: c.roll,
+    })),
+    syncMobs: (list) => creatures.syncRemote(list),
+    managerChanged: () => creatures.clear(),
+    startRace: (st, slot) => {
+      // startovní čára: střídavě vlevo a vpravo od trati po 12 m
+      const l = Math.hypot(st.hx, st.hz) || 1, hx = st.hx / l, hz = st.hz / l;
+      const side = (slot % 2 ? 1 : -1) * Math.ceil(slot / 2) * 12;
+      teleport(st.x + hz * side, st.y, st.z - hx * side, Math.atan2(hx, hz));
+      sim.startRaceAt(st, st.hx, st.hz, st.salt);
+      settings.mode = sim.ship.mode; save();
+    },
   });
   const roomParam = params.get('room');
   if (roomParam !== null && net.configured && !net.join(roomParam)) konsole.say(t('net.badCode'));
@@ -464,7 +481,12 @@ async function boot(): Promise<void> {
       shipsView.snap();
       input.frameTicks(frame, k, ticks, TICK_DT);
       match.tick(frame, tilt(), TICK_DT);
-      creatures.step(TICK_DT, sim.ship.pos);
+      // monstra počítá správce (nebo hra mimo místnost); ostatní kreslí jeho
+      if (net.localMonsters) {
+        others.length = 0;
+        for (const m of match.ships.values()) if (m.remote) others.push(m.sim.ship.pos);
+        creatures.step(TICK_DT, sim.ship.pos, others);
+      } else creatures.stepRemote(TICK_DT);
       for (const sh of match.ships.values()) for (const b of sh.sim.weapons.bullets) if (b.alive) effects.tracer(b.x, b.y, b.z);
       fxT += TICK_DT;
       if (sim.race && fxT >= 0.1) {
@@ -493,6 +515,7 @@ async function boot(): Promise<void> {
       else if (e.type === 'impact') boreTunnel(e.x, e.y, e.z, e.dx, e.dy, e.dz, e.r, e.len);
       else if (e.type === 'carve') dig(alongOp(e.pts, e.r));
       else if (e.type === 'race_end') {
+        if (e.ok) net.raceResult(e.time, e.cp, e.cpTotal);
         konsole.say(e.ok ? t('race.finished', formatTime(e.time), e.cp, e.cpTotal, e.score) : t('race.failed'));
       }
       else if (e.type === 'crash') audio.play('dw_impact_crash', Math.min(1, 0.4 + e.damage / 40));

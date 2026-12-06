@@ -159,11 +159,22 @@ export class Sim {
 
   /** /race: trať od lodi ve směru letu; v ponorce přepne na stíhačku */
   startRace(): void {
+    const p = this.raceHere();
+    this.startRaceAt(p, p.hx, p.hz, p.salt);
+  }
+
+  /** Start trati odsud ve směru letu (pro společný závod ho rozešle místnost) */
+  raceHere(): { x: number; y: number; z: number; hx: number; hz: number; salt: number } {
+    const s = this.ship;
+    const hx = 2 * (s.att.x * s.att.z + s.att.w * s.att.y), hz = 1 - 2 * (s.att.x * s.att.x + s.att.y * s.att.y);
+    return { x: s.pos.x, y: s.pos.y, z: s.pos.z, hx, hz, salt: Math.floor(this.time * 1000) };
+  }
+
+  /** Společný závod z místnosti: stejná trať u všech (start, kurz, sůl) */
+  startRaceAt(pos: Vec3, hx: number, hz: number, salt: number): void {
     if (this.dead) return;
     if (this.ship.mode === 'sub') this.setMode('fighter');
-    const s = this.ship;
-    const fx = 2 * (s.att.x * s.att.z + s.att.w * s.att.y), fz = 1 - 2 * (s.att.x * s.att.x + s.att.y * s.att.y);
-    this.race = startRace(s.pos, fx, fz, this.seed, Math.floor(this.time * 1000), this.events);
+    this.race = startRace(vec3(pos.x, pos.y, pos.z), hx, hz, this.seed, salt, this.events);
   }
 
   stopRace(): boolean {

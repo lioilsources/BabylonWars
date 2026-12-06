@@ -440,7 +440,8 @@ u všech klientů při 20 % ztrát a 200 ms zpoždění.
 `docs/multiplayer.md`. Oproti §4.2 autor díru vykope hned, ne až po
 potvrzení: kopání jen maže, operace jsou komutativní a idempotentní.
 WebSocket zprávy neztrácí, „ztráty“ v testu (`test/edits.test.ts`) jsou
-výpadky spojení (~20 % času). Zbývá druhá část M2: sdílená monstra a společný závod.
+výpadky spojení (~20 % času). Druhá část (monstra od správce, společný závod) hotová taky; zajíc je
+pro každého vlastní (rubber-band na jeho vzdálenost), společná je trať a start.
 
 ### M2b — Rozdělená obrazovka (S–M, volitelné)
 Dva gamepady, dvě kamery, dvojí HUD. Jen desktop.
