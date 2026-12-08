@@ -6,10 +6,16 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
   "durable_objects": {
-    "bindings": [{ "name": "ROOMS", "class_name": "Room" }]
+    "bindings": [
+      { "name": "ROOMS", "class_name": "Room" },
+      { "name": "LOBBY", "class_name": "Lobby" }
+    ]
   },
   // free plán umí jen Durable Objects nad SQLite
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["Room"] },
+    { "tag": "v2", "new_sqlite_classes": ["Lobby"] }
+  ],
   "vars": {
     // odkud se smí hra připojit: Pages, iOS a Android (Capacitor), vývoj
     "ALLOWED_ORIGINS": "https://lioilsources.github.io,capacitor://localhost,https://localhost,http://localhost:5173,http://localhost:4173"

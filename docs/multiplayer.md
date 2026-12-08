@@ -54,6 +54,34 @@ Plán: [`Prompts/01-PLAN-multiplayer.md`](../Prompts/01-PLAN-multiplayer.md). Ta
   - Ostatní jsou na trati vidět jako soupeři. Kdo dojede, oznámí čas a ostatní
     vidí pořadí.
 
+## Potkávání: lobby, „Hrát spolu“ a pozvánka (M3)
+
+- **Úvodní obrazovka** (když build zná server místností a adresa nemá
+  `?room=`): „Letět sám“, „Hrát spolu“, živá čísla („Online 7 · otevřené
+  hry: 2“) a tlačítka otevřených her. Klepnutí mimo tlačítka = letět sám
+  jako dřív.
+- **Hrát spolu** = `POST /quick`: lobby vrátí nejplnější veřejnou místnost
+  s volným místem; když žádná není, vymyslí nový kód a na 60 s ho drží jako
+  rezervovaný. Dva cizí lidé, kteří kliknou zároveň, tak skončí spolu.
+  Nikdy se nečeká na hráče, hráč rovnou létá.
+- **Veřejná × soukromá:** místnost je v seznamu her, jen když do ní první
+  hráč přišel přes „Hrát spolu“ (`pub` v `hello`). Místnost z pozvánky nebo
+  `/room` je soukromá; online čísla ji ale počítají.
+- **Pozvat** (tlačítko v menu): bez místnosti založí soukromou, ukáže kód,
+  QR kód odkazu, systémové sdílení a kopírování. V aplikaci z obchodu odkaz
+  vede na webovou verzi (`PUBLIC_URL` v `main.ts`).
+- **Lobby nedostupné:** úvodní obrazovka to napíše a „Hrát spolu“ založí
+  vlastní místnost a otevře pozvánku. Hra přes odkaz se lobby vůbec neptá.
+- **Kontrola verze:** `GET /lobby` vrací `proto`; nesedí-li, „Hrát spolu“
+  se vypne a hra napíše „Vyšla nová verze“.
+- **Server:** objekt `Lobby` (jeden, `idFromName('main')`), pravidla
+  v `src/net/lobby-core.ts`. Drží jen paměť: místnost se mu hlásí při změně
+  počtu hráčů a alarmem každých 30 s, po 75 s bez hlášení zmizí. Když objekt
+  usne, do 30 s se seznam znovu naplní.
+- **Rozpočet:** klient se ptá `GET /lobby` jen při viditelné úvodní obrazovce
+  a jen každých 15 s; hlášení místností je ~2 požadavky za minutu na živou
+  místnost.
+
 ## První nasazení (ruční kroky v účtu)
 
 1. Účet Cloudflare (free plán stačí). V dashboardu **Workers & Pages** jednou

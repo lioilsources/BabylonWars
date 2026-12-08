@@ -453,6 +453,12 @@ vyřazení nečinných, znovupřipojení, kontrola verze.
 **Akceptace:** kamarád se z telefonu připojí přes odkaz do 10 s bez vysvětlování;
 „Hrát spolu“ spojí dvě cizí zařízení; s nedostupným lobby jde hrát přes odkaz.
 
+**Stav:** první část hotová (objekt `Lobby`, „Hrát spolu“ s rezervací místa,
+živá čísla a seznam her, pozvánka s QR a sdílením, kontrola verze přes lobby;
+`docs/multiplayer.md`). Identita s HMAC tokenem se odkládá do M5, kde ji
+poprvé potřebují výsledky v D1. Zbývá: rychlé povely a značky, vyřazení
+nečinných.
+
 ### M4 — Souboj (M)
 Životy v místnosti, zásahy hlášené střelcem s kontrolou, týmy a barvy, vlny
 respawnu, přehled sestřelů, tabulka skóre, výběr role, mód Přestřelka.

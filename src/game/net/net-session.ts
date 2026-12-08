@@ -59,12 +59,16 @@ export class NetSession {
 
   get configured(): boolean { return this.url !== ''; }
 
-  /** Kód z adresy/konzole, nebo nový; vrací použitý kód (null = neplatný) */
-  join(raw?: string): string | null {
+  /** veřejná hra („Hrát spolu“): první hráč místnost zveřejní v lobby */
+  private pub = false;
+
+  /** Kód z adresy/konzole/lobby, nebo nový; vrací použitý kód (null = neplatný) */
+  join(raw?: string, pub = false): string | null {
     const code = raw === undefined ? roomCode(Math.random) : parseRoomCode(raw);
     if (!code) return null;
     this.leave(false);
     this.code = code;
+    this.pub = pub;
     this.retry = 0;
     this.open();
     return code;
@@ -90,6 +94,7 @@ export class NetSession {
     const client = new RoomClient({ send: (d) => { if (ws.readyState === WebSocket.OPEN) ws.send(d); } }, this.name, () => performance.now(), this.host.seed);
     // po výpadku: log a nepotvrzené úpravy jedou dál
     if (this.client) client.adopt(this.client);
+    client.pub = this.pub;
     this.ws = ws;
     this.client = client;
     ws.onopen = () => client.opened();
