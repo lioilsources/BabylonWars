@@ -4,7 +4,9 @@
 // a dožene log úprav světa.
 import { FLAG_BOOST, FLAG_DEAD, MODES, newNetState } from '../../net/codec';
 import type { EditOp } from '../../net/edits';
-import { parseRoomCode, roomCode } from '../../net/protocol';
+import { NET, parseRoomCode, roomCode, type RaceStart } from '../../net/protocol';
+import { formatTime } from '../../sim/race';
+import type { MobSample } from '../../sim/creatures';
 import { RoomClient } from '../../net/room-client';
 import type { Match } from '../../sim/match';
 import { quat, vec3 } from '../../sim/math';
@@ -21,13 +23,21 @@ export interface NetHost {
   applyEdits(ops: EditOp[]): void;
   /** místnost má jiný log: zahoď vlastní úpravy světa */
   resetEdits(): void;
+  /** monstra: hlavy pro ostatní (jsme správce) / od správce; změna správce */
+  mobs(): MobSample[];
+  syncMobs(list: MobSample[]): void;
+  managerChanged(): void;
+  /** společný závod: start teď; slot = pořadí na startovní čáře */
+  startRace(start: RaceStart, slot: number): void;
 }
 
 /** kolik cizích úprav vykopat za snímek (dohánění logu nezamrzne hru) */
 const EDITS_PER_FRAME = 200;
 
-export type NetMsg = 'joining' | 'online' | 'joined' | 'left' | 'lost' | 'retry' | 'failed' | 'proto' | 'full' | 'off';
+export type NetMsg = 'joining' | 'online' | 'joined' | 'left' | 'lost' | 'retry' | 'failed' | 'proto' | 'full' | 'off'
+  | 'race' | 'raceGo' | 'result';
 
+const NET_RACE_S = NET.RACE_DELAY / 1000;
 const RETRIES = [1000, 2000, 4000, 8000, 15000];
 
 export class NetSession {
@@ -41,6 +51,9 @@ export class NetSession {
   private state = newNetState();
   private pos = vec3();
   private att = quat();
+  private wasManager = false;
+  /** společný závod: čeká na start / běží (pořadí v cíli) */
+  private race: { at: number; start: RaceStart; started: boolean; place: number } | null = null;
 
   constructor(private url: string, private name: string, private host: NetHost) {}
 
@@ -85,6 +98,23 @@ export class NetSession {
     ws.onerror = () => { /* onclose přijde vzápětí */ };
   }
 
+  /** Monstra počítá tahle hra (mimo místnost, nebo jsme správce) */
+  get localMonsters(): boolean { return !this.client?.joined || this.client.manager; }
+
+  /** /race v místnosti: závod pro všechny; false = nejsme online (závod jen pro sebe) */
+  requestRace(start: RaceStart): boolean {
+    if (this.status !== 'online' || !this.client) return false;
+    this.client.race(start);
+    return true;
+  }
+
+  /** Dojel jsem; v místnosti to oznámí ostatním */
+  raceResult(time: number, cp: number, cpTotal: number): void {
+    if (!this.race?.started || !this.client) return;
+    this.race.place++;
+    this.client.result(time, cp, cpTotal);
+  }
+
   /**
    * Úprava světa, kterou chce hra vykopat. Mimo místnost vždy smí; v místnosti
    * jde do logu a false znamená plný log (terén ztvrdl, nekopej).
@@ -120,6 +150,12 @@ export class NetSession {
         this.host.say('online', this.code, c.peers.size + 1);
       } else if (e.type === 'reset') {
         this.host.resetEdits();
+      } else if (e.type === 'race') {
+        this.race = { at: e.at, start: e.start, started: false, place: 0 };
+        this.host.say('race', this.nameOf(e.from), Math.round(NET_RACE_S));
+      } else if (e.type === 'result') {
+        if (this.race?.started) this.race.place++;
+        this.host.say('result', this.nameOf(e.id), formatTime(e.time), this.race?.place ?? 0);
       } else if (e.type === 'joined') {
         const ship = this.host.match.addRemote(e.name);
         if (ship) this.shipOf.set(e.id, ship.id);
@@ -138,6 +174,16 @@ export class NetSession {
     }
     c.events.length = 0;
     if (c.incoming.length) this.host.applyEdits(c.incoming.splice(0, EDITS_PER_FRAME));
+    if (this.race && !this.race.started && c.roomNow >= this.race.at) {
+      this.race.started = true;
+      const ids = [c.id, ...c.peers.keys()].sort((a, b) => a - b);
+      this.host.startRace(this.race.start, ids.indexOf(c.id));
+      this.host.say('raceGo');
+    }
+    // monstra: správce je posílá, ostatní je kreslí podle něj
+    const manager = c.manager;
+    if (manager !== this.wasManager) { this.wasManager = manager; this.host.managerChanged(); }
+    if (c.joined && !manager) this.host.syncMobs(c.sampleMobs());
 
     const me = this.host.match.local;
     const s = me.ship, st = this.state;
@@ -147,7 +193,7 @@ export class NetSession {
     st.mode = Math.max(0, MODES.indexOf(s.mode));
     st.flags = (me.dead ? FLAG_DEAD : 0) | (s.boostTime > 0 ? FLAG_BOOST : 0);
     st.hp = s.hp;
-    c.update(st);
+    c.update(st, manager ? this.host.mobs() : null);
 
     for (const [peerId, shipId] of this.shipOf) {
       const ship = this.host.match.ships.get(shipId);
@@ -164,12 +210,19 @@ export class NetSession {
     }
   }
 
+  private nameOf(peerId: number): string {
+    if (peerId === this.client?.id) return this.name;
+    const shipId = this.shipOf.get(peerId);
+    return (shipId !== undefined ? this.host.match.ships.get(shipId)?.name : undefined) ?? '?';
+  }
+
   /** Řádek do přehledu výkonu */
   get summary(): string {
     const c = this.client;
     if (this.status === 'off' || !c) return '';
     const rtt = Number.isFinite(c.clock.rtt) ? `${c.clock.rtt.toFixed(0)} ms` : '—';
     return `room ${this.code} · ${this.status} · ${c.peers.size + 1} hráčů · rtt ${rtt} · zpoždění ${c.delay.toFixed(0)} ms`
+      + `${c.manager ? ' · správce monster' : ''}`
       + ` · úpravy ${c.seq}${c.pending ? ` (+${c.pending})` : ''}${c.full ? ' plno' : ''}`
       + ` · ↑${(c.stats.sentBytes / 1024).toFixed(0)} ↓${(c.stats.recvBytes / 1024).toFixed(0)} kB`;
   }

@@ -6,6 +6,9 @@ import { NET, parseRoomCode, PROTO, roomCode } from '../src/net/protocol';
 import { RoomClient } from '../src/net/room-client';
 import { RoomCore } from '../src/net/room-core';
 import { Rng } from '../src/gen/features';
+import { decodeClient, decodeMobs, encodeMobs } from '../src/net/codec';
+import { Creatures, SPECIES_NAMES, type MobSample } from '../src/sim/creatures';
+import { HOME } from '../src/gen/islands';
 import { quat, vec3 } from '../src/sim/math';
 
 const st = (x: number, y = 0, z = 0, vx = 0, vy = 0, vz = 0): NetState => {
@@ -277,5 +280,88 @@ describe('místnost + klienti přes falešnou síť', () => {
     now += 1000;
     room.message(a, encodeState(st(0), now + 1e9));
     expect(decodeSnap(sent.at(-1) as ArrayBuffer)!.players[0].t).toBe(now + NET.TIME_AHEAD);
+  });
+});
+
+describe('M2: monstra od správce a společný závod', () => {
+  const st0 = (x = 0): NetState => st(x, 300);
+  /** tvor letí po ose x 10 m/s */
+  const mob = (now: number): MobSample => ({ id: 7, species: 2, pos: { x: (now - 1_000_000) / 100, y: 400, z: 5 }, yaw: 1, pitch: 0.1, roll: -0.2 });
+
+  it('kodek: tvory za blokem úprav, cesta tam a zpět', () => {
+    const buf = encodeState(st0(), 5, [], [mob(1_001_000)]);
+    const d = decodeClient(buf)!;
+    expect(d.edits).toEqual([]);
+    const m = decodeMobs(encodeMobs(123, d.mobs!))!;
+    expect(m.t).toBe(123);
+    expect(m.mobs[0]).toMatchObject({ id: 7, species: 2, pos: { x: 10, y: 400, z: 5 } });
+    expect(m.mobs[0].yaw).toBeCloseTo(1, 4);
+    expect(decodeClient(buf.slice(0, buf.byteLength - 1))).toBeNull();
+  });
+
+  it('správce je nejdéle připojený; tvory od něj ostatní vidí s interpolací, od jiných ne', () => {
+    const net = new FakeNet(new Rng(4));
+    const a = net.connect('A'), b = net.connect('B');
+    let worst = 0, seen = 0;
+    net.run(6000, (now) => {
+      a.update(st0(), [mob(now)]);
+      // B posílá tvory taky, ale není správce: místnost je zahodí
+      b.update(st0(1), [{ ...mob(now), id: 99 }]);
+      const list = b.sampleMobs();
+      if (now < 1_003_000 || !list.length) return;
+      expect(list.map((m) => m.id)).toEqual([7]);
+      // kreslí se čas místnosti − zpoždění
+      const want = (b.clock.toRoom(now) - b.delay - 1_000_000) / 100;
+      worst = Math.max(worst, Math.abs(list[0].pos.x - want));
+      seen++;
+    });
+    expect(a.manager).toBe(true);
+    expect(b.manager).toBe(false);
+    expect(seen).toBeGreaterThan(100);
+    expect(worst).toBeLessThan(1); // 10 m/s, chyba hodin pár ms
+    expect(a.sampleMobs()).toEqual([]);
+    // správce odejde: převezme to další
+    net.disconnect(a);
+    net.run(1000, () => {});
+    expect(b.manager).toBe(true);
+  });
+
+  it('závod: start všem ve stejný čas, druhý hned po něm ne, výsledek dojde ostatním', () => {
+    const net = new FakeNet(new Rng(6));
+    const a = net.connect('A'), b = net.connect('B');
+    net.run(1000, () => {});
+    a.events.length = 0; b.events.length = 0;
+    const start = { x: 1, y: 300, z: 2, hx: 0, hz: 1, salt: 77 };
+    a.race(start);
+    b.race({ ...start, salt: 5 });
+    net.run(1000, () => {});
+    const ra = a.events.filter((e) => e.type === 'race'), rb = b.events.filter((e) => e.type === 'race');
+    expect(ra).toHaveLength(1);
+    expect(rb).toEqual(ra);
+    expect(ra[0]).toMatchObject({ from: a.id, start });
+    b.result(61.5, 4, 4);
+    net.run(1000, () => {});
+    expect(a.events.filter((e) => e.type === 'result')).toEqual([{ type: 'result', id: b.id, time: 61.5, cp: 4, cpTotal: 4 }]);
+  });
+
+  it('tvorové: správce je rodí i u ostatních hráčů, ze sítě se jen kreslí', () => {
+    const far = { x: HOME.x + 3000, y: HOME.y, z: HOME.z + 3000 };
+    const solo = new Creatures(() => false, 42), both = new Creatures(() => false, 42);
+    for (let i = 0; i < 200; i++) { solo.step(1 / 20, far); both.step(1 / 20, far, [{ x: HOME.x, y: HOME.y + 50, z: HOME.z }]); }
+    const nearHome = (c: Creatures): number => c.list.filter((m) => Math.hypot(m.pos.x - HOME.x, m.pos.z - HOME.z) < 400).length;
+    expect(nearHome(solo)).toBe(0);
+    expect(nearHome(both)).toBeGreaterThan(0);
+
+    const r = new Creatures(() => false, 42);
+    r.syncRemote([{ id: 5, species: SPECIES_NAMES.indexOf('dragon_fire'), pos: { x: 0, y: 400, z: 0 }, yaw: 0, pitch: 0, roll: 0 }]);
+    for (let i = 0; i < 40; i++) {
+      r.syncRemote([{ id: 5, species: SPECIES_NAMES.indexOf('dragon_fire'), pos: { x: i, y: 400, z: 0 }, yaw: 0, pitch: 0, roll: 0 }]);
+      r.stepRemote(1 / 20);
+    }
+    expect(r.list).toHaveLength(1);
+    expect(r.list[0].segs[0].pos.x).toBeLessThan(39); // články se táhnou za hlavou
+    expect(r.fx.length).toBeGreaterThan(0);
+    r.syncRemote([]);
+    expect(r.list).toHaveLength(0);
   });
 });

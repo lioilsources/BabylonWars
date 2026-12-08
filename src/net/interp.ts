@@ -1,6 +1,8 @@
 // Stopa cizí lodi: zásobník stavů s časem místnosti. Mezi vzorky Hermite
 // z pozice a rychlosti (plynulé i v zatáčce), natočení slerp; za posledním
 // vzorkem extrapolace nejdéle EXTRAPOLATE_MAX, pak loď stojí.
+import type { MobSample } from '../sim/creatures';
+import { wrapAngle } from '../sim/flight';
 import { qcopy, qslerp, type Quat, type Vec3 } from '../sim/math';
 import { newNetState, type NetState } from './codec';
 import { NET } from './protocol';
@@ -61,4 +63,49 @@ export class Track {
 function copy(pos: Vec3, att: Quat, s: NetState): void {
   pos.x = s.pos.x; pos.y = s.pos.y; pos.z = s.pos.z;
   qcopy(att, s.att);
+}
+
+/**
+ * Stopa monster od správce: posledních pár snímků (5× za sekundu), mezi nimi
+ * lineárně (tvorové jsou pomalí). Za posledním snímkem pokračuje směrem
+ * z posledních dvou nejdéle EXTRAPOLATE_MAX (snímky jsou řidší než u lodí).
+ */
+export class MobTrack {
+  private snaps: { t: number; mobs: Map<number, MobSample> }[] = [];
+
+  push(t: number, mobs: readonly MobSample[]): void {
+    const last = this.snaps[this.snaps.length - 1];
+    if (last && t <= last.t) return;
+    this.snaps.push({ t, mobs: new Map(mobs.map((m) => [m.id, m])) });
+    if (this.snaps.length > 8) this.snaps.shift();
+  }
+
+  clear(): void { this.snaps.length = 0; }
+
+  /** Tvorové v čase t (hodiny místnosti); prázdné = zatím nic */
+  sample(t: number): MobSample[] {
+    const s = this.snaps;
+    if (!s.length) return [];
+    if (t <= s[0].t) return [...s[0].mobs.values()];
+    let i = s.length - 1;
+    while (i > 0 && s[i].t > t) i--;
+    let a = s[i], b = s[i + 1], k: number;
+    if (b) k = (t - a.t) / (b.t - a.t);
+    else {
+      if (s.length < 2) return [...a.mobs.values()];
+      b = a; a = s[s.length - 2];
+      k = (Math.min(t, b.t + NET.EXTRAPOLATE_MAX) - a.t) / (b.t - a.t);
+    }
+    const out: MobSample[] = [];
+    for (const m of b.mobs.values()) {
+      const p = a.mobs.get(m.id);
+      if (!p || p.species !== m.species) { out.push(m); continue; }
+      out.push({
+        id: m.id, species: m.species,
+        pos: { x: p.pos.x + (m.pos.x - p.pos.x) * k, y: p.pos.y + (m.pos.y - p.pos.y) * k, z: p.pos.z + (m.pos.z - p.pos.z) * k },
+        yaw: p.yaw + wrapAngle(m.yaw - p.yaw) * k, pitch: p.pitch + (m.pitch - p.pitch) * k, roll: p.roll + (m.roll - p.roll) * k,
+      });
+    }
+    return out;
+  }
 }

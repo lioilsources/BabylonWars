@@ -3,9 +3,11 @@
 // Úpravy světa očísluje do logu, pošle všem (autorovi jako potvrzení)
 // a pozdnímu příchozímu přehraje log. Worker (server/) ji jen obaluje
 // WebSockety a úložištěm; testy ji pouští přes falešný transport.
-// V M4+ sem přibude autorita (životy, vlajka, skóre).
+// Monstra řídí správce (nejdéle připojený = nejnižší id); jeho tvory
+// přepošle ostatním, od jiných je zahodí. Společný závod: místnost určí čas
+// startu a pošle ho všem. V M4+ sem přibude autorita (životy, vlajka, skóre).
 import {
-  decodeEditBlock, decodeState, encodeEdits, encodeSnap, logEntry, MSG_EDIT, MSG_STATE, newNetState, stateBody,
+  decodeClient, decodeState, encodeEdits, encodeMobs, encodeSnap, logEntry, MSG_EDIT, MSG_STATE, newNetState, stateBody,
   type InEdit, type SnapEntry,
 } from './codec';
 import { cleanName, NET, PROTO, type ClientMsg, type ServerMsg } from './protocol';
@@ -48,6 +50,7 @@ export class RoomCore {
   private epoch = 0;
   private saved = 0;
   private lastSave = -Infinity;
+  private lastRace = -Infinity;
 
   constructor(private io: RoomIO, private now: () => number, private store?: RoomStore, private rand = Math.random) {
     const d = store?.load();
@@ -92,14 +95,21 @@ export class RoomCore {
     if (!p.hello || !data.byteLength) return;
     const type = new DataView(data).getUint8(0);
     if (type !== MSG_STATE && type !== MSG_EDIT) return;
-    const edits = decodeEditBlock(data);
-    if (!edits) return;
-    if (edits.length) this.edit(p, edits);
+    const d = decodeClient(data);
+    if (!d) return;
+    if (d.edits.length) this.edit(p, d.edits);
     this.save(false);
-    if (type === MSG_STATE) this.state(p, data);
+    if (type === MSG_STATE) this.state(p, data, d.mobs);
   }
 
-  private state(p: Player, data: ArrayBuffer): void {
+  /** Správce monster: nejdéle připojený hráč */
+  get manager(): number {
+    let m = 0;
+    for (const p of this.players.values()) if (p.hello && (m === 0 || p.id < m)) m = p.id;
+    return m;
+  }
+
+  private state(p: Player, data: ArrayBuffer, mobs: Uint8Array | null): void {
     const now = this.now();
     const add = Math.floor((now - p.refill) / NET.STATE_REFILL_MS);
     if (add > 0) { p.tokens = Math.min(NET.STATE_BURST, p.tokens + add); p.refill += add * NET.STATE_REFILL_MS; }
@@ -115,6 +125,10 @@ export class RoomCore {
     p.body = stateBody(data);
     p.t = t;
     this.relay(p);
+    if (mobs && p.id === this.manager) {
+      const buf = encodeMobs(t, mobs);
+      for (const o of this.players.values()) if (o.hello && o.id !== p.id) this.io.send(o.id, buf);
+    }
   }
 
   close(id: number): void {
@@ -170,6 +184,13 @@ export class RoomCore {
     let m: ClientMsg;
     try { m = JSON.parse(raw) as ClientMsg; } catch { return; }
     if (m?.t === 'ping' && typeof m.c === 'number') { this.send(p.id, { t: 'pong', c: m.c, s: this.now() }); return; }
+    if (m?.t === 'race' && p.hello) { this.race(p, m); return; }
+    if (m?.t === 'result' && p.hello) {
+      const { time, cp, cpTotal } = m;
+      if ([time, cp, cpTotal].every((v) => typeof v === 'number' && Number.isFinite(v) && v >= 0))
+        this.broadcast({ t: 'result', id: p.id, time, cp, cpTotal }, p.id);
+      return;
+    }
     if (m?.t !== 'hello' || p.hello) return;
     if (m.proto !== PROTO) { this.reject(p.id, 'proto'); return; }
     if (this.count >= NET.MAX_PLAYERS) { this.reject(p.id, 'full'); return; }
@@ -185,6 +206,17 @@ export class RoomCore {
     const since = m.epoch === this.epoch && Number.isSafeInteger(m.since) && m.since! >= 0 ? Math.min(m.since!, this.log.length) : 0;
     this.replay(p.id, since);
     this.broadcast({ t: 'join', id: p.id, name: p.name }, p.id);
+  }
+
+  /** Společný závod: start za RACE_DELAY všem; nejvýš jeden za RACE_COOLDOWN */
+  private race(p: Player, m: Extract<ClientMsg, { t: 'race' }>): void {
+    const now = this.now();
+    const { x, y, z, hx, hz, salt } = m;
+    if (![x, y, z, hx, hz, salt].every((v) => typeof v === 'number' && Number.isFinite(v))) return;
+    if (Math.hypot(hx, hz) < 1e-3 || now - this.lastRace < NET.RACE_COOLDOWN) return;
+    this.lastRace = now;
+    const s = JSON.stringify({ t: 'race', from: p.id, at: now + NET.RACE_DELAY, start: { x, y, z, hx, hz, salt: Math.floor(salt) } } satisfies ServerMsg);
+    for (const o of this.players.values()) if (o.hello) this.io.send(o.id, s);
   }
 
   private reject(id: number, code: 'proto' | 'full'): void {

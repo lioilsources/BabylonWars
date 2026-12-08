@@ -10,6 +10,12 @@
 //   klient → místnost: MSG_STATE + blok, nebo [u8 MSG_EDIT] + blok (když stav nejde)
 //   místnost → klient: [u8 MSG_EDITS][u32 první seq][u16 n] + n × záznam,
 //     záznam = [u16 autor][u32 cid][operace] (stejný tvar jako v logu místnosti)
+//
+// Monstra (řídí je správce = nejdéle připojený hráč):
+//   za blokem úprav ve stavu správce: [u8 n] + n × tvor (MOB bajtů)
+//   tvor = [u16 id][u8 druh][f32×3 pozice][i16×3 yaw, pitch, roll (rad·10⁴)]
+//   místnost → ostatní: [u8 MSG_MOBS][f64 čas stavu správce][u8 n] + n × tvor
+import type { MobSample } from '../sim/creatures';
 import type { Quat, Vec3 } from '../sim/math';
 import { opLength, opSize, readOp, writeOp, type EditOp } from './edits';
 
@@ -17,6 +23,9 @@ export const MSG_STATE = 1;
 export const MSG_SNAP = 2;
 export const MSG_EDIT = 3;
 export const MSG_EDITS = 4;
+export const MSG_MOBS = 5;
+export const MOB = 21;
+const MOBS_HEAD = 10;
 export const STATE_BODY = 35;
 export const STATE_SIZE = 1 + 8 + STATE_BODY;
 const ENTRY = 2 + 8 + STATE_BODY;
@@ -72,14 +81,31 @@ function writeBlock(dv: DataView, o: number, edits: readonly OutEdit[]): void {
   for (const e of edits) { dv.setUint32(o, e.cid, true); o = writeOp(dv, o + 4, e.op); }
 }
 
-/** Stav lodi, případně s blokem úprav (nejvýš 255) */
-export function encodeState(s: NetState, t: number, edits: readonly OutEdit[] = []): ArrayBuffer {
-  const out = new ArrayBuffer(STATE_SIZE + (edits.length ? blockSize(edits) : 0));
+const qa = (a: number): number => Math.max(-32767, Math.min(32767, Math.round(a * 1e4)));
+
+function writeMobs(dv: DataView, o: number, mobs: readonly MobSample[]): void {
+  for (const m of mobs) {
+    dv.setUint16(o, m.id & 0xffff, true); dv.setUint8(o + 2, m.species);
+    dv.setFloat32(o + 3, m.pos.x, true); dv.setFloat32(o + 7, m.pos.y, true); dv.setFloat32(o + 11, m.pos.z, true);
+    dv.setInt16(o + 15, qa(m.yaw), true); dv.setInt16(o + 17, qa(m.pitch), true); dv.setInt16(o + 19, qa(m.roll), true);
+    o += MOB;
+  }
+}
+
+/** Stav lodi, případně s blokem úprav (nejvýš 255) a tvory správce (nejvýš 255) */
+export function encodeState(s: NetState, t: number, edits: readonly OutEdit[] = [], mobs: readonly MobSample[] | null = null): ArrayBuffer {
+  const m = mobs ? mobs.slice(0, 255) : null;
+  const out = new ArrayBuffer(STATE_SIZE + (edits.length || m ? blockSize(edits) : 0) + (m ? 1 + m.length * MOB : 0));
   const dv = new DataView(out);
   dv.setUint8(0, MSG_STATE);
   dv.setFloat64(1, t, true);
   writeBody(dv, 9, s);
-  if (edits.length) writeBlock(dv, STATE_SIZE, edits);
+  if (edits.length || m) writeBlock(dv, STATE_SIZE, edits);
+  if (m) {
+    const o = STATE_SIZE + blockSize(edits);
+    dv.setUint8(o, m.length);
+    writeMobs(dv, o + 1, m);
+  }
   return out;
 }
 
@@ -94,16 +120,21 @@ export function encodeEdit(edits: readonly OutEdit[]): ArrayBuffer {
 
 export interface InEdit { cid: number; op: Uint8Array }
 
-/**
- * Blok úprav od klienta (za stavem nebo za MSG_EDIT). Prázdné pole = žádný;
- * null = poškozený (celou zprávu zahoď).
- */
+/** Blok úprav (prázdné pole = žádný); null = poškozený (celou zprávu zahoď) */
 export function decodeEditBlock(buf: ArrayBuffer): InEdit[] | null {
+  return decodeClient(buf)?.edits ?? null;
+}
+
+/**
+ * Co klient přibalil: úpravy (za stavem nebo za MSG_EDIT) a tvory správce
+ * (jen za stavem, jako tvory: [u8 n] + n × MOB). null = poškozené.
+ */
+export function decodeClient(buf: ArrayBuffer): { edits: InEdit[]; mobs: Uint8Array | null } | null {
   const dv = new DataView(buf);
   const type = buf.byteLength ? dv.getUint8(0) : 0;
   let o = type === MSG_STATE ? STATE_SIZE : type === MSG_EDIT ? 1 : -1;
   if (o < 0) return null;
-  if (o === buf.byteLength) return type === MSG_STATE ? [] : null;
+  if (o === buf.byteLength) return type === MSG_STATE ? { edits: [], mobs: null } : null;
   const n = dv.getUint8(o++);
   const out: InEdit[] = [];
   for (let i = 0; i < n; i++) {
@@ -113,7 +144,39 @@ export function decodeEditBlock(buf: ArrayBuffer): InEdit[] | null {
     out.push({ cid: dv.getUint32(o, true), op: new Uint8Array(buf.slice(o + 4, o + 4 + len)) });
     o += 4 + len;
   }
-  return o === buf.byteLength ? out : null;
+  if (o === buf.byteLength) return { edits: out, mobs: null };
+  if (type !== MSG_STATE) return null;
+  const m = dv.getUint8(o);
+  if (o + 1 + m * MOB !== buf.byteLength) return null;
+  return { edits: out, mobs: new Uint8Array(buf.slice(o, buf.byteLength)) };
+}
+
+/** Tvory správce pro ostatní; `block` = [u8 n] + tvory, jak přišly */
+export function encodeMobs(t: number, block: Uint8Array): ArrayBuffer {
+  const buf = new ArrayBuffer(9 + block.length);
+  new DataView(buf).setUint8(0, MSG_MOBS);
+  new DataView(buf).setFloat64(1, t, true);
+  new Uint8Array(buf).set(block, 9);
+  return buf;
+}
+
+export function decodeMobs(buf: ArrayBuffer): { t: number; mobs: MobSample[] } | null {
+  if (buf.byteLength < MOBS_HEAD) return null;
+  const dv = new DataView(buf);
+  if (dv.getUint8(0) !== MSG_MOBS) return null;
+  const n = dv.getUint8(9);
+  if (buf.byteLength !== MOBS_HEAD + n * MOB) return null;
+  const mobs: MobSample[] = [];
+  for (let i = 0, o = MOBS_HEAD; i < n; i++, o += MOB) {
+    const pos = { x: dv.getFloat32(o + 3, true), y: dv.getFloat32(o + 7, true), z: dv.getFloat32(o + 11, true) };
+    if (![pos.x, pos.y, pos.z].every(Number.isFinite)) continue;
+    mobs.push({
+      id: dv.getUint16(o, true), species: dv.getUint8(o + 2), pos,
+      yaw: dv.getInt16(o + 15, true) / 1e4, pitch: dv.getInt16(o + 17, true) / 1e4, roll: dv.getInt16(o + 19, true) / 1e4,
+    });
+  }
+  const t = dv.getFloat64(1, true);
+  return Number.isFinite(t) ? { t, mobs } : null;
 }
 
 /** Záznam logu místnosti: [u16 autor][u32 cid][operace] */
