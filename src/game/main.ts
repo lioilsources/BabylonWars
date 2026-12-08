@@ -26,6 +26,7 @@ import { VoxelWorld } from '../voxel/world';
 import type { CarveResult } from '../voxel/carve';
 import { alongOp, applyOp, capsuleOp, EDIT_Q, type EditOp } from '../net/edits';
 import { newSweep, sweepSphere } from '../voxel/sweep';
+import { newHit, raycast } from '../voxel/raycast';
 import { NODES } from '../voxel/registry';
 import { AudioSys, impactMaterial, type LoopSound } from './audio';
 import { CameraRig } from './camera-rig';
@@ -42,7 +43,7 @@ import type { Blip } from './hud/radar';
 import { Hud } from './hud/hud';
 import { WorldMap } from './hud/map';
 import { SettingsPanel } from './hud/settings-panel';
-import { setLang, t } from './i18n';
+import { setLang, t, type I18nKey } from './i18n';
 import { Impostors } from './impostors';
 import { GamepadInput } from './input/gamepad';
 import { InputManager } from './input/input-manager';
@@ -206,7 +207,7 @@ async function boot(): Promise<void> {
 
   const onChange = (key: keyof Settings): void => {
     switch (key) {
-      case 'lang': setLang(settings.lang); panel.render(); startText(); break;
+      case 'lang': setLang(settings.lang); panel.render(); startText(); renderSays(); break;
       case 'mode': setMode(settings.mode, false); break;
       case 'control': sim.setControl(settings.control); break;
       case 'view': rig.setView(settings.view); break;
@@ -343,7 +344,58 @@ async function boot(): Promise<void> {
       sim.startRaceAt(st, st.hx, st.hz, st.salt);
       settings.mode = sim.ship.mode; save();
     },
+    said: (name, k, own) => {
+      const text = t(`say.${k}` as I18nKey);
+      hud.flash(`${name}: ${text}`, own ? '#FFD75E' : '#8FD3FF');
+      if (!own) audio.play('dw_impact_crystal', 0.35);
+    },
+    marked: (id, name, x, y, z) => placeMark(id, name, x, y, z),
   });
+
+  // Značky (M3): jedna na hráče, svítí MARK_TTL_MS; ukazuje jméno a vzdálenost
+  interface Mark { x: number; y: number; z: number; name: string; until: number; el: HTMLElement }
+  const marks = new Map<number, Mark>();
+  const placeMark = (id: number, name: string, x: number, y: number, z: number): void => {
+    let m = marks.get(id);
+    if (!m) {
+      const el = document.createElement('div');
+      el.className = 'marker mark';
+      hudRoot.append(el);
+      m = { x, y, z, name, until: 0, el };
+      marks.set(id, m);
+    }
+    Object.assign(m, { x, y, z, name, until: performance.now() + NET.MARK_TTL_MS });
+    hud.flash(id === net.client?.id ? t('mark.own') : t('mark.from', name), '#5EE0FF');
+  };
+  const markHit = newHit();
+  /** Značka tam, kam míří zaměřovač: první skála do 800 m, jinak 300 m před lodí */
+  const markAim = (): void => {
+    const s = sim.ship, a = s.aim;
+    const h = raycast(world.isSolid, s.pos.x, s.pos.y, s.pos.z, a.x, a.y, a.z, 800, markHit);
+    if (h.hit) net.mark(h.x, h.y + 1, h.z);
+    else net.mark(s.pos.x + a.x * 300, s.pos.y + a.y * 300, s.pos.z + a.z * 300);
+  };
+
+  // Rychlé povely (M3): lišta s 6 povely, H ji otevře, 1–6 nebo klepnutí vybere
+  const saysEl = document.getElementById('says')!;
+  const renderSays = (): void => {
+    saysEl.replaceChildren();
+    for (let k = 0; k < NET.SAYS; k++) {
+      const b = document.createElement('button');
+      const n = document.createElement('b');
+      n.textContent = String(k + 1);
+      b.append(n, t(`say.${k}` as I18nKey));
+      b.addEventListener('click', (e) => { e.stopPropagation(); net.say(k); saysEl.classList.add('hidden'); });
+      saysEl.append(b);
+    }
+  };
+  renderSays();
+  const toggleSays = (): void => { saysEl.classList.toggle('hidden'); };
+  document.getElementById('b-says')!.classList.toggle('hidden', !net.configured);
+  // vyřazen pro nečinnost: první známka života připojí znovu
+  const wakeNet = (): void => net.wake();
+  for (const ev of ['pointerdown', 'keydown'] as const) addEventListener(ev, wakeNet);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') wakeNet(); });
   const roomParam = params.get('room');
   if (roomParam !== null && net.configured && !net.join(roomParam)) konsole.say(t('net.badCode'));
   addEventListener('pagehide', () => net.leave(false));
@@ -427,7 +479,15 @@ async function boot(): Promise<void> {
 
   const onKey = (code: string): void => {
     if (panel.isOpen || invite.isOpen) return;
-    if (code === 'KeyV') toggleView();
+    const digit = /^Digit([1-9])$/.exec(code);
+    if (digit && !saysEl.classList.contains('hidden') && Number(digit[1]) <= NET.SAYS) {
+      net.say(Number(digit[1]) - 1);
+      saysEl.classList.add('hidden');
+      return;
+    }
+    if (code === 'KeyG') markAim();
+    else if (code === 'KeyH') toggleSays();
+    else if (code === 'KeyV') toggleView();
     else if (code === 'KeyM') toggleMode();
     else if (code === 'KeyZ') map.toggle();
     else if (code === 'Wheel') cycleWeapon();
@@ -442,12 +502,16 @@ async function boot(): Promise<void> {
   };
   input.devices.push(new KeyboardMouse(canvas, input, settings, onKey));
   const gamepad = new GamepadInput(settings);
-  gamepad.onPress = (b) => { if (b === 8) map.toggle(); else if (b === 9) panel.toggle(); else if (b === 12) cycleWeapon(); };
+  gamepad.onPress = (b) => {
+    net.wake();
+    if (b === 8) map.toggle(); else if (b === 9) panel.toggle(); else if (b === 12) cycleWeapon();
+    else if (b === 13) markAim(); else if (b === 3) net.say(0);
+  };
   input.devices.push(gamepad);
   const touch = isTouch ? new TouchInput(hudRoot, input, () => cycleWeapon()) : null;
   if (touch) input.devices.push(touch);
   for (const [id, fn] of [['b-console', openConsole], ['b-mode', toggleMode], ['b-weapon', cycleWeapon], ['b-map', () => map.toggle()],
-    ['b-settings', openPanel], ['b-respawn', respawnHome], ['b-invite', openInvite]] as const) {
+    ['b-settings', openPanel], ['b-respawn', respawnHome], ['b-invite', openInvite], ['b-says', toggleSays]] as const) {
     document.getElementById(id)!.addEventListener('click', (e) => { e.stopPropagation(); fn(); });
   }
 
@@ -519,6 +583,7 @@ async function boot(): Promise<void> {
       else blips.push({ x: c.pos.x, z: c.pos.z, color: '#ff6a50', size: 7 });
     }
     if (sim.race) blips.push({ x: sim.race.rabbit.pos.x, z: sim.race.rabbit.pos.z, color: '#ffd75e', size: 9 });
+    for (const m of marks.values()) blips.push({ x: m.x, z: m.z, color: '#5ee0ff', size: 8 });
     for (const sh of match.ships.values()) {
       if (sh.id !== match.localId && !sh.sim.dead) blips.push({ x: sh.sim.ship.pos.x, z: sh.sim.ship.pos.z, color: TEAM_COLOR[sh.team], size: 8 });
     }
@@ -669,6 +734,11 @@ async function boot(): Promise<void> {
     map.draw(s.pos.x, s.pos.z, headingAngle(s.att), bl);
     if (race && !race.finished) projectPoint(race.nextCheckpoint, hud.raceWp, true);
     else hud.raceWp.style.display = 'none';
+    const nowMs = performance.now();
+    for (const [id, m] of marks) {
+      if (nowMs > m.until) { m.el.remove(); marks.delete(id); continue; }
+      projectPoint(m, m.el, true, m.name);
+    }
 
     frames++;
     worstMs = Math.max(worstMs, engine.getDeltaTime());
@@ -698,7 +768,7 @@ async function boot(): Promise<void> {
     elm.style.transform = `translate(${((p.x + 1) / 2) * canvas.clientWidth}px, ${((1 - p.y) / 2) * canvas.clientHeight}px)`;
   }
 
-  function projectPoint(pt: Vec3, elm: HTMLElement, withDist: boolean): void {
+  function projectPoint(pt: Vec3, elm: HTMLElement, withDist: boolean, label = ''): void {
     const cam = rig.camera, cp = cam.globalPosition;
     const fwd = cam.getDirection(Vector3.Forward(scene.useRightHandedSystem));
     if ((pt.x - cp.x) * fwd.x + (pt.y - cp.y) * fwd.y + (pt.z - cp.z) * fwd.z <= 0) { elm.style.display = 'none'; return; }
@@ -707,7 +777,8 @@ async function boot(): Promise<void> {
     elm.style.display = '';
     elm.style.transform = `translate(${((p.x + 1) / 2) * canvas.clientWidth}px, ${((1 - p.y) / 2) * canvas.clientHeight}px)`;
     if (withDist) {
-      const d = `${Math.round(Math.hypot(pt.x - rPos.x, pt.y - rPos.y, pt.z - rPos.z))} m`;
+      const m = `${Math.round(Math.hypot(pt.x - rPos.x, pt.y - rPos.y, pt.z - rPos.z))} m`;
+      const d = label ? `${label} · ${m}` : m;
       let sp = elm.firstElementChild as HTMLElement | null;
       if (!sp) { sp = document.createElement('span'); elm.append(sp); }
       if (sp.textContent !== d) sp.textContent = d;

@@ -26,6 +26,8 @@ interface Player {
   tokens: number; refill: number;
   /** žetony pro úpravy světa (EDIT_BURST, doplňuje se po EDIT_REFILL_MS) */
   etokens: number; erefill: number;
+  /** poslední pohyb (změněný stav nebo „here“) a poslední povel/značka */
+  active: number; said: number;
 }
 
 /** Trvalé úložiště místnosti (Durable Object: SQLite); bez něj jen v paměti */
@@ -80,7 +82,7 @@ export class RoomCore {
 
   private blank(id: number, name: string, hello: boolean): Player {
     const now = this.now();
-    return { id, name, hello, body: null, t: -Infinity, tokens: NET.STATE_BURST, refill: now, etokens: NET.EDIT_BURST, erefill: now };
+    return { id, name, hello, body: null, t: -Infinity, tokens: NET.STATE_BURST, refill: now, etokens: NET.EDIT_BURST, erefill: now, active: now, said: -Infinity };
   }
 
   attachment(id: number): PlayerAttachment | null {
@@ -94,6 +96,8 @@ export class RoomCore {
   message(id: number, data: string | ArrayBuffer): void {
     const p = this.players.get(id);
     if (!p) return;
+    this.sweep();
+    if (!this.players.has(id)) return;
     if (typeof data === 'string') { this.control(p, data); return; }
     if (!p.hello || !data.byteLength) return;
     const type = new DataView(data).getUint8(0);
@@ -125,12 +129,28 @@ export class RoomCore {
     let t = d.t;
     if (t <= p.t) return;
     if (!(t - p.t <= NET.TIME_SLACK) || p.t === -Infinity) t = Math.min(now + NET.TIME_AHEAD, Math.max(now - NET.TIME_SLACK, t));
-    p.body = stateBody(data);
+    const body = stateBody(data);
+    if (!p.body || !sameBytes(p.body, body)) p.active = now;
+    p.body = body;
     p.t = t;
     this.relay(p);
     if (mobs && p.id === this.manager) {
       const buf = encodeMobs(t, mobs);
       for (const o of this.players.values()) if (o.hello && o.id !== p.id) this.io.send(o.id, buf);
+    }
+  }
+
+  /**
+   * Vyřadí nečinné: kdo se IDLE_KICK_MS nepohnul (stojí, nebo má hru na pozadí
+   * a neposílá nic). Volá se s každou zprávou a z alarmu objektu.
+   */
+  sweep(): void {
+    const now = this.now();
+    for (const p of [...this.players.values()]) {
+      if (!p.hello || now - p.active <= NET.IDLE_KICK_MS) continue;
+      this.send(p.id, { t: 'error', code: 'idle' });
+      this.close(p.id);
+      this.io.close(p.id, 4001, 'idle');
     }
   }
 
@@ -194,11 +214,14 @@ export class RoomCore {
         this.broadcast({ t: 'result', id: p.id, time, cp, cpTotal }, p.id);
       return;
     }
+    if (m?.t === 'here' && p.hello) { p.active = this.now(); return; }
+    if ((m?.t === 'say' || m?.t === 'mark') && p.hello) { this.signal(p, m); return; }
     if (m?.t !== 'hello' || p.hello) return;
     if (m.proto !== PROTO) { this.reject(p.id, 'proto'); return; }
     if (this.count >= NET.MAX_PLAYERS) { this.reject(p.id, 'full'); return; }
     p.name = cleanName(m.name);
     p.hello = true;
+    p.active = this.now();
     if (this.count === 1) this.pub = m.pub === true;
     if (this.seed === null || this.count === 1) {
       // první hráč určí svět; se stejným seedem log úprav zůstává
@@ -223,6 +246,22 @@ export class RoomCore {
     for (const o of this.players.values()) if (o.hello) this.io.send(o.id, s);
   }
 
+  /** Povel nebo značka ostatním; nejvýš jeden za SAY_GAP_MS (proti zahlcení) */
+  private signal(p: Player, m: Extract<ClientMsg, { t: 'say' | 'mark' }>): void {
+    const now = this.now();
+    if (now - p.said < NET.SAY_GAP_MS) return;
+    if (m.t === 'say') {
+      if (!Number.isInteger(m.k) || m.k < 0 || m.k >= NET.SAYS) return;
+      p.said = now;
+      this.broadcast({ t: 'say', id: p.id, k: m.k }, p.id);
+    } else {
+      const { x, y, z } = m;
+      if (![x, y, z].every((v) => typeof v === 'number' && Number.isFinite(v))) return;
+      p.said = now;
+      this.broadcast({ t: 'mark', id: p.id, x, y, z }, p.id);
+    }
+  }
+
   private reject(id: number, code: 'proto' | 'full'): void {
     this.send(id, { t: 'error', code });
     this.players.delete(id);
@@ -241,4 +280,10 @@ export class RoomCore {
     const s = JSON.stringify(m);
     for (const p of this.players.values()) if (p.hello && p.id !== except) this.io.send(p.id, s);
   }
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
 }

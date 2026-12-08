@@ -6,7 +6,7 @@
 // Čisté: bez DOM, WebSocketu a Babylonu — běží v prohlížeči i ve Workeru.
 
 /** Zvyš při každé nekompatibilní změně zpráv; starší klient dostane chybu `proto` */
-export const PROTO = 3;
+export const PROTO = 4;
 
 export const NET = {
   SEND_MS: 100,          // klient posílá stav 10× za sekundu
@@ -36,6 +36,12 @@ export const NET = {
   LOBBY_HOLD_MS: 60_000,   // rezervace místa po „Hrát spolu“, než hráč dorazí
   LOBBY_LIST: 12,          // nejvýš tolik otevřených her v seznamu
   LOBBY_POLL_MS: 15_000,   // klient se ptá lobby jen při viditelném seznamu her
+  SAYS: 6,                 // rychlých povelů (texty v i18n `say.0`…; žádný volný text)
+  SAY_GAP_MS: 800,         // povel nebo značka nejvýš jednou za tolik ms od hráče
+  MARK_TTL_MS: 10_000,     // jak dlouho značka svítí
+  IDLE_KICK_MS: 120_000,   // místnost vyřadí hráče, který se tak dlouho nepohnul
+  KEEPALIVE_MS: 5_000,     // stojící klient pošle stejný stav nejvýš jednou za tolik ms…
+  HERE_MS: 30_000,         // …a sám v místnosti hlásí pohyb jen „here“ zprávou
 } as const;
 
 /** Kód místnosti: 5 znaků bez zaměnitelných (0/O, 1/I/L) */
@@ -67,7 +73,12 @@ export type ClientMsg =
   /** společný závod: start a kurz trati (trať z nich spočítá každý stejně) */
   | { t: 'race'; x: number; y: number; z: number; hx: number; hz: number; salt: number }
   /** dojel jsem závod */
-  | { t: 'result'; time: number; cp: number; cpTotal: number };
+  | { t: 'result'; time: number; cp: number; cpTotal: number }
+  /** rychlý povel (index do NET.SAYS) a značka v prostoru */
+  | { t: 'say'; k: number }
+  | { t: 'mark'; x: number; y: number; z: number }
+  /** sám v místnosti: pohnul jsem se (stavy neposílám, není komu) */
+  | { t: 'here' };
 
 export interface RaceStart { x: number; y: number; z: number; hx: number; hz: number; salt: number }
 
@@ -80,7 +91,10 @@ export type ServerMsg =
   /** závod začne v čase místnosti `at`; všem včetně zakladatele */
   | { t: 'race'; from: number; at: number; start: RaceStart }
   | { t: 'result'; id: number; time: number; cp: number; cpTotal: number }
-  | { t: 'error'; code: 'proto' | 'full' | 'hello' };
+  | { t: 'say'; id: number; k: number }
+  | { t: 'mark'; id: number; x: number; y: number; z: number }
+  /** idle = vyřazen pro nečinnost (připojí se znovu, až se hráč pohne) */
+  | { t: 'error'; code: 'proto' | 'full' | 'hello' | 'idle' };
 
 export const cleanName = (n: unknown): string =>
   (typeof n === 'string' ? n : '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, NET.NAME_MAX) || 'Pilot';

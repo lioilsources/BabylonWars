@@ -11,7 +11,7 @@ import { RoomClient } from '../../net/room-client';
 import type { Match } from '../../sim/match';
 import { quat, vec3 } from '../../sim/math';
 
-export type NetStatus = 'off' | 'connecting' | 'online' | 'retry' | 'failed';
+export type NetStatus = 'off' | 'connecting' | 'online' | 'retry' | 'failed' | 'idle';
 
 export interface NetHost {
   match: Match;
@@ -29,13 +29,16 @@ export interface NetHost {
   managerChanged(): void;
   /** společný závod: start teď; slot = pořadí na startovní čáře */
   startRace(start: RaceStart, slot: number): void;
+  /** rychlý povel a značka (od jiného hráče i vlastní ozvěna) */
+  said(name: string, k: number, own: boolean): void;
+  marked(id: number, name: string, x: number, y: number, z: number): void;
 }
 
 /** kolik cizích úprav vykopat za snímek (dohánění logu nezamrzne hru) */
 const EDITS_PER_FRAME = 200;
 
 export type NetMsg = 'joining' | 'online' | 'joined' | 'left' | 'lost' | 'retry' | 'failed' | 'proto' | 'full' | 'off'
-  | 'race' | 'raceGo' | 'result';
+  | 'race' | 'raceGo' | 'result' | 'idle' | 'notInRoom';
 
 const NET_RACE_S = NET.RACE_DELAY / 1000;
 const RETRIES = [1000, 2000, 4000, 8000, 15000];
@@ -99,7 +102,7 @@ export class NetSession {
     this.client = client;
     ws.onopen = () => client.opened();
     ws.onmessage = (e) => client.receive(e.data as string | ArrayBuffer);
-    ws.onclose = () => this.closed();
+    ws.onclose = (e) => this.closed(e.code);
     ws.onerror = () => { /* onclose přijde vzápětí */ };
   }
 
@@ -128,9 +131,36 @@ export class NetSession {
     return this.client ? this.client.edit(op) : true;
   }
 
-  private closed(): void {
+  /**
+   * Vyřazen pro nečinnost: znovu se připoj, až se hráč ozve (klávesa, dotyk,
+   * gamepad, návrat na kartu). Log úprav a nepotvrzené úpravy zůstávají.
+   */
+  wake(): void {
+    if (this.status !== 'idle') return;
+    this.retry = 0;
+    this.open();
+  }
+
+  /** Rychlý povel všem v místnosti (i sobě jako ozvěna) */
+  say(k: number): void {
+    const c = this.client;
+    if (this.status !== 'online' || !c) { this.host.say('notInRoom'); return; }
+    if (c.say(k)) this.host.said(this.name, k, true);
+  }
+
+  /** Značka v prostoru pro všechny v místnosti */
+  mark(x: number, y: number, z: number): void {
+    const c = this.client;
+    if (this.status !== 'online' || !c) { this.host.say('notInRoom'); return; }
+    if (c.mark(x, y, z)) this.host.marked(c.id, this.name, x, y, z);
+  }
+
+  private closed(code = 0): void {
     this.dropPeers();
     this.ws = null;
+    // 4000 = odmítnutí (důvod přijde zprávou error), 4001 = vyřazen pro nečinnost
+    if (code === 4001) { this.status = 'idle'; this.host.say('idle'); return; }
+    if (code === 4000) this.status = 'failed';
     if (this.status === 'failed' || this.status === 'off') return;
     if (this.retry >= RETRIES.length) { this.status = 'failed'; this.host.say('failed'); return; }
     if (this.status === 'online') this.host.say('lost');
@@ -171,6 +201,12 @@ export class NetSession {
         if (shipId !== undefined) this.host.match.remove(shipId);
         this.shipOf.delete(e.id);
         this.host.say('left', name);
+      } else if (e.type === 'say') {
+        this.host.said(this.nameOf(e.id), e.k, false);
+      } else if (e.type === 'mark') {
+        this.host.marked(e.id, this.nameOf(e.id), e.x, e.y, e.z);
+      } else if (e.type === 'error' && e.code === 'idle') {
+        // řeší zavření spojení (4001)
       } else if (e.type === 'error') {
         // místnost nás odmítla: znovu se nepřipojuj
         this.status = 'failed';

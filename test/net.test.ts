@@ -365,3 +365,55 @@ describe('M2: monstra od správce a společný závod', () => {
     expect(r.list).toHaveLength(0);
   });
 });
+
+describe('M3: nečinní, šetření zpráv, povely a značky', () => {
+  const moving = (ms: number): NetState => st(Math.sin(ms / 1000) * 50, 300, 0);
+  const still = st(10, 300, 10);
+
+  it('stojící hráč posílá jen udržovací stav a po 2 minutách ho místnost vyřadí', () => {
+    const net = new FakeNet(new Rng(5));
+    const a = net.connect('Ana'), b = net.connect('Bo');
+    net.run(NET.IDLE_KICK_MS + 5000, (now) => { a.update(moving(now)); b.update(still); });
+    expect(a.events.some((e) => e.type === 'left' && e.id === b.id)).toBe(true);
+    expect(b.events.some((e) => e.type === 'error' && e.code === 'idle')).toBe(true);
+    expect(a.events.some((e) => e.type === 'error')).toBe(false);
+    // 10 Hz jen při pohybu: stojící ~1 stav za KEEPALIVE_MS
+    expect(a.stats.states).toBeGreaterThan(1000);
+    expect(b.stats.states).toBeLessThan(NET.IDLE_KICK_MS / NET.KEEPALIVE_MS + 5);
+  });
+
+  it('sám v místnosti: pohyb hlásí „here“ a zůstane, kdo stojí, je vyřazen', () => {
+    const net = new FakeNet(new Rng(6));
+    const a = net.connect('Ana');
+    net.run(NET.IDLE_KICK_MS * 2, (now) => a.update(moving(now)));
+    expect(a.events.some((e) => e.type === 'error')).toBe(false);
+    expect(a.stats.states).toBe(0); // není komu posílat stav
+    const net3 = new FakeNet(new Rng(8));
+    const c = net3.connect('Cyd');
+    net3.run(NET.IDLE_KICK_MS + 5000, () => c.update(still));
+    // místnost bez zpráv vyřazuje z alarmu objektu (tady sweep ručně)
+    net3.room.sweep();
+    net3.run(500, () => {});
+    expect(c.events.some((e) => e.type === 'error' && e.code === 'idle')).toBe(true);
+  });
+
+  it('povel a značka dojdou ostatním; spam a nesmysly ne', () => {
+    const net = new FakeNet(new Rng(9));
+    const a = net.connect('Ana'), b = net.connect('Bo');
+    net.run(1500, (now) => { a.update(moving(now)); b.update(moving(now + 500)); });
+    expect(a.say(2)).toBe(true);
+    expect(a.say(3)).toBe(false); // moc brzy
+    net.run(1000, () => {});
+    expect(a.mark(1, 2, 3)).toBe(true);
+    net.run(500, () => {});
+    const got = b.events.filter((e) => e.type === 'say' || e.type === 'mark');
+    expect(got).toEqual([{ type: 'say', id: a.id, k: 2 }, { type: 'mark', id: a.id, x: 1, y: 2, z: 3 }]);
+    expect(a.events.some((e) => e.type === 'say' || e.type === 'mark')).toBe(false);
+    // místnost sama zahodí neplatný povel (upravený klient)
+    const before = b.events.length;
+    net.room.message(1, JSON.stringify({ t: 'say', k: 99 }));
+    net.room.message(1, JSON.stringify({ t: 'mark', x: 'x', y: 0, z: 0 }));
+    net.run(500, () => {});
+    expect(b.events.length).toBe(before);
+  });
+});

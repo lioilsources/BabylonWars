@@ -1,13 +1,13 @@
 // Gamepad API, standardní mapování.
 // Levá páčka: X náklon/úkrok, Y plyn · pravá páčka: zaměřovač
 // RT střelba · A / LB boost · RB nahoru · LT dolů · d-pad ←/→ výkrut · d-pad ↑ zbraň
-// Back/View mapa · Start/Menu nastavení
+// Back/View mapa · Start/Menu nastavení · d-pad ↓ značka · Y povel „Ke mně!“
 import { BTN, type InputFrame } from '../../sim/input';
 import { TUNING, type Settings } from '../settings';
 import type { InputDevice } from './input-manager';
 
-/** hrany tlačítek: Back/View mapa, Start/Menu nastavení, d-pad ↑ zbraň */
-const PRESS = [8, 9, 12];
+/** hrany tlačítek: Back/View mapa, Start/Menu nastavení, d-pad ↑ zbraň, ↓ značka, Y povel */
+const PRESS = [3, 8, 9, 12, 13];
 
 const dz = (v: number): number => {
   const d = TUNING.gamepadDeadzone;

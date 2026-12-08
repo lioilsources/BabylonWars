@@ -82,6 +82,24 @@ Plán: [`Prompts/01-PLAN-multiplayer.md`](../Prompts/01-PLAN-multiplayer.md). Ta
   a jen každých 15 s; hlášení místností je ~2 požadavky za minutu na živou
   místnost.
 
+## Povely, značky a nečinní (M3)
+
+- **Rychlé povely** (žádný volný text, nic k moderování): `H` nebo tlačítko
+  „Povely“ otevře lištu, `1`–`6` nebo klepnutí vybere (Ke mně!, Pomoc!,
+  Útok!, Letím tam, Díky!, Super!). Gamepad: Y = „Ke mně!“.
+- **Značka:** `G` (gamepad d-pad ↓) dá značku tam, kam míří zaměřovač (první
+  skála do 800 m, jinak 300 m před lodí). Všichni ji vidí 10 s se jménem
+  a vzdáleností, i na radaru. Jedna na hráče.
+- Místnost povely a značky jen přepošle (JSON `say`/`mark`), nejvýš jeden
+  za 0,8 s od hráče, neplatné zahodí.
+- **Šetření zpráv:** stojící loď posílá stav jen jednou za 5 s místo 10×
+  za sekundu. Sám v místnosti hráč stav neposílá vůbec, jen jednou za 30 s
+  `here`, když se hýbe.
+- **Vyřazení nečinných:** kdo se 2 minuty nepohnul (nebo má hru na pozadí
+  a neposílá nic), toho místnost vyřadí (zavře spojení kódem 4001; kontrola
+  při každé zprávě a z alarmu objektu). Hra napíše proč a první klávesa,
+  dotyk, gamepad nebo návrat na kartu ji připojí zpět, i s logem úprav.
+
 ## První nasazení (ruční kroky v účtu)
 
 1. Účet Cloudflare (free plán stačí). V dashboardu **Workers & Pages** jednou

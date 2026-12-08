@@ -1,12 +1,14 @@
 // Klient místnosti bez sítě: přihlášení, ping, posílání vlastního stavu
 // a stopy ostatních hráčů. Hra (src/game/net/) mu dává transport a čas.
 // Sám od sebe nic neposílá, když je v místnosti sám (místnost pak spí);
-// výjimkou jsou úpravy světa, ty musí do logu i tak.
+// výjimkou jsou úpravy světa, ty musí do logu i tak, a jednou za HERE_MS
+// zpráva „here“, že se hráč hýbe (jinak by ho místnost vyřadila jako
+// nečinného). Stojící loď posílá stav jen jednou za KEEPALIVE_MS.
 // Úpravy: hra je vykope hned a předá sem (edit); jedou se stavem, potvrdí je
 // ozvěna z místnosti. Nepotvrzené se po výpadku pošlou znovu (dvojí vykopání
 // nevadí). Cizí úpravy čekají v `incoming`, než je hra vykope.
 import { Clock } from './clock';
-import { decodeEdits, decodeMobs, decodeSnap, encodeEdit, encodeState, MSG_EDITS, MSG_MOBS, type NetState, type OutEdit } from './codec';
+import { decodeEdits, decodeMobs, decodeSnap, encodeEdit, encodeState, MSG_EDITS, MSG_MOBS, newNetState, type NetState, type OutEdit } from './codec';
 import type { EditOp } from './edits';
 import type { MobSample } from '../sim/creatures';
 import { MobTrack, Track } from './interp';
@@ -24,7 +26,10 @@ export type ClientEvent =
   | { type: 'result'; id: number; time: number; cp: number; cpTotal: number }
   | { type: 'joined'; id: number; name: string }
   | { type: 'left'; id: number }
-  | { type: 'error'; code: string };
+  | { type: 'error'; code: string }
+  /** rychlý povel a značka od jiného hráče */
+  | { type: 'say'; id: number; k: number }
+  | { type: 'mark'; id: number; x: number; y: number; z: number };
 
 export interface Peer { id: number; name: string; track: Track }
 
@@ -47,6 +52,13 @@ export class RoomClient {
   /** monstra od správce (když jím nejsme) */
   private mobs = new MobTrack();
   private lastSend = -Infinity;
+  /** poslední odeslaný stav, pohyb a „here“; tiky 10 Hz (rytmus monster) */
+  private lastState = -Infinity;
+  private movedAt = -Infinity;
+  private lastHere = -Infinity;
+  private lastSay = -Infinity;
+  private ticks = 0;
+  private sent: NetState | null = null;
   private lastPing = -Infinity;
   private pings = 0;
   /** zpoždění kreslení cizích lodí (ms), plynule dohání `delayTarget` */
@@ -68,6 +80,8 @@ export class RoomClient {
     this.peers.clear();
     this.mobs.clear();
     this.outbox = [...this.unacked].map(([cid, op]) => ({ cid, op }));
+    this.sent = null;
+    this.lastHere = -Infinity;
     this.out({ t: 'hello', proto: PROTO, name: this.name, seed: this.seed, epoch: this.epoch, since: this.seq, ...(this.pub ? { pub: true } : {}) });
     this.ping();
   }
@@ -125,6 +139,8 @@ export class RoomClient {
       case 'race': this.events.push({ type: 'race', from: m.from, at: m.at, start: m.start }); break;
       case 'result': this.events.push({ type: 'result', id: m.id, time: m.time, cp: m.cp, cpTotal: m.cpTotal }); break;
       case 'error': this.events.push({ type: 'error', code: m.code }); break;
+      case 'say': this.events.push({ type: 'say', id: m.id, k: m.k }); break;
+      case 'mark': this.events.push({ type: 'mark', id: m.id, x: m.x, y: m.y, z: m.z }); break;
     }
   }
 
@@ -134,14 +150,27 @@ export class RoomClient {
     // prvních 5 pingů rychle (rychlá synchronizace hodin), pak každé 2 s
     if (now - this.lastPing >= (this.pings < 5 ? 300 : NET.PING_MS)) this.ping();
     if (!this.joined) return;
-    if (this.clock.synced && state && this.peers.size > 0 && now - this.lastSend >= NET.SEND_MS) {
+    if (this.clock.synced && state && now - this.lastSend >= NET.SEND_MS) {
       // pevný rytmus 10 Hz nezávisle na snímcích obrazovky; po pauze znovu od teď
       this.lastSend = now - this.lastSend > 2 * NET.SEND_MS ? now : this.lastSend + NET.SEND_MS;
-      const withMobs = mobs && this.manager && this.stats.states % NET.MOBS_EVERY === 0 ? mobs : null;
-      this.stats.states++;
-      // vždy nový buffer: transport ho smí odeslat později (nesdílet)
-      this.send(encodeState(state, this.clock.toRoom(now), this.takeEdits(), withMobs));
-    } else if (this.outbox.length && now - this.lastEdit >= NET.SEND_MS) {
+      const tick = this.ticks++;
+      if (this.moved(state)) this.movedAt = now;
+      if (this.peers.size > 0) {
+        const withMobs = mobs?.length && this.manager && tick % NET.MOBS_EVERY === 0 ? mobs : null;
+        // stojící loď bez monster a úprav: stav jen jako udržovací zpráva
+        if (this.movedAt === now || withMobs || this.outbox.length || now - this.lastState >= NET.KEEPALIVE_MS) {
+          this.lastState = now;
+          this.stats.states++;
+          // vždy nový buffer: transport ho smí odeslat později (nesdílet)
+          this.send(encodeState(state, this.clock.toRoom(now), this.takeEdits(), withMobs));
+          return;
+        }
+      } else if (this.movedAt > this.lastHere && now - this.lastHere >= NET.HERE_MS) {
+        this.lastHere = now;
+        this.out({ t: 'here' });
+      }
+    }
+    if (this.outbox.length && now - this.lastEdit >= NET.SEND_MS) {
       this.lastEdit = now;
       this.send(encodeEdit(this.takeEdits()));
     }
@@ -160,6 +189,31 @@ export class RoomClient {
     const now = this.now();
     this.stepDelay(now);
     return this.mobs.sample(this.clock.toRoom(now) - this.delay);
+  }
+
+  /** Liší se stav od posledního zapamatovaného (pohyb nad 1 cm, otočení, režim, život)? */
+  private moved(s: NetState): boolean {
+    const o = this.sent;
+    if (o && Math.abs(o.pos.x - s.pos.x) < 0.01 && Math.abs(o.pos.y - s.pos.y) < 0.01 && Math.abs(o.pos.z - s.pos.z) < 0.01
+      && Math.abs(o.att.x - s.att.x) < 1e-4 && Math.abs(o.att.y - s.att.y) < 1e-4 && Math.abs(o.att.z - s.att.z) < 1e-4
+      && Math.abs(o.att.w - s.att.w) < 1e-4 && o.mode === s.mode && o.flags === s.flags && o.hp === s.hp) return false;
+    const c = this.sent ??= newNetState();
+    c.pos.x = s.pos.x; c.pos.y = s.pos.y; c.pos.z = s.pos.z;
+    c.att.x = s.att.x; c.att.y = s.att.y; c.att.z = s.att.z; c.att.w = s.att.w;
+    c.mode = s.mode; c.flags = s.flags; c.hp = s.hp;
+    return true;
+  }
+
+  /** Rychlý povel / značka ostatním; false = moc brzy po předchozím (místnost by ho zahodila) */
+  say(k: number): boolean { return this.signal({ t: 'say', k }); }
+  mark(x: number, y: number, z: number): boolean { return this.signal({ t: 'mark', x, y, z }); }
+
+  private signal(m: ClientMsg): boolean {
+    const now = this.now();
+    if (!this.joined || now - this.lastSay < NET.SAY_GAP_MS) return false;
+    this.lastSay = now;
+    this.out(m);
+    return true;
   }
 
   /** Založ společný závod (start za RACE_DELAY všem v místnosti) */
