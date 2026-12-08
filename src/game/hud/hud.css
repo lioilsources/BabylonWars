@@ -70,6 +70,28 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #2e3155; tou
 #start .keys { margin: 14px 16px 0; font-size: 12px; opacity: .85; max-width: 760px; line-height: 1.6; }
 #hud.touch #start .keys { display: none; }
 @keyframes pulse { 50% { opacity: .45; } }
+.hidden { display: none !important; }
+
+/* lobby na úvodní obrazovce (M3) */
+#lobby { pointer-events: auto; display: grid; gap: 8px; justify-items: center; margin-top: 10px; padding: 0 16px; }
+#lobby .buttons, #invite .buttons { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+#lobby button, #invite button { background: var(--btn); color: var(--fg); border: 1px solid #fff5; border-radius: 8px; padding: 10px 16px; font: inherit; font-size: 15px; cursor: pointer; }
+#lobby button.primary { background: #ffd75e; color: #1d1f3a; border-color: #ffd75e; font-weight: 700; }
+#lobby button:disabled { opacity: .45; cursor: default; }
+#lobby-stats { margin: 0; font-size: 13px; opacity: .9; }
+#lobby-games { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; max-width: min(560px, 100%); }
+#lobby-games button { padding: 6px 10px; font-size: 13px; }
+
+/* pozvánka (M3) */
+#invite { position: absolute; inset: 0; display: none; place-items: center; background: #0008; pointer-events: auto; }
+#invite.open { display: grid; }
+#invite .panel { width: min(360px, calc(100vw - 32px)); max-height: calc(100vh - 48px); overflow: auto; background: #161936f2; border: 1px solid #fff3; border-radius: 10px; padding: 14px 16px; text-align: center; display: grid; gap: 10px; }
+#invite h2 { margin: 0; font-size: 18px; color: #ffd75e; }
+#invite .code { font-size: 34px; font-weight: 700; letter-spacing: .18em; }
+#invite .qr { background: #fff; border-radius: 8px; padding: 6px; width: min(220px, 60vw); justify-self: center; }
+#invite .qr svg { display: block; width: 100%; height: auto; }
+#invite p { margin: 0; font-size: 13px; opacity: .9; }
+#invite input { width: 100%; box-sizing: border-box; font: inherit; font-size: 12px; background: #0006; color: #fff; border: 1px solid #fff4; border-radius: 4px; padding: 6px; }
 
 /* nastavení */
 #settings { position: absolute; inset: 0; display: none; place-items: center; background: #0008; pointer-events: auto; }

@@ -23,6 +23,7 @@
       <button id="b-mode" title="M" data-i18n="menu.mode">Režim</button>
       <button id="b-weapon" title="1 / 2 / kolečko" data-i18n="menu.weapon">Zbraň</button>
       <button id="b-respawn" title="R" data-i18n="menu.respawn">Domů</button>
+      <button id="b-invite" class="hidden" data-i18n="menu.invite">Pozvat</button>
       <button id="b-console" title="/">/</button>
     </div>
     <div id="aim" class="marker"></div>
@@ -30,6 +31,14 @@
     <div id="start">
       <h1 data-i18n="start.title">DoggioWars</h1>
       <p class="go" id="start-go"></p>
+      <div id="lobby" class="hidden">
+        <div class="buttons">
+          <button id="b-solo" data-i18n="lobby.solo">Letět sám</button>
+          <button id="b-together" class="primary" data-i18n="lobby.together">Hrát spolu</button>
+        </div>
+        <p id="lobby-stats"></p>
+        <div id="lobby-games"></div>
+      </div>
       <p class="keys"><span data-i18n="help.keys"></span><br><span data-i18n="help.keys2"></span></p>
     </div>
     <div id="error"></div>

@@ -37,7 +37,7 @@ export interface RoomStore {
 }
 
 /** Co si spojení pamatuje přes hibernaci objektu (serializeAttachment) */
-export interface PlayerAttachment { id: number; name: string; hello: boolean; seed: number }
+export interface PlayerAttachment { id: number; name: string; hello: boolean; seed: number; pub?: boolean }
 
 export class RoomCore {
   private players = new Map<number, Player>();
@@ -51,6 +51,8 @@ export class RoomCore {
   private saved = 0;
   private lastSave = -Infinity;
   private lastRace = -Infinity;
+  /** veřejná místnost (v seznamu her lobby); určí první hráč */
+  pub = false;
 
   constructor(private io: RoomIO, private now: () => number, private store?: RoomStore, private rand = Math.random) {
     const d = store?.load();
@@ -72,6 +74,7 @@ export class RoomCore {
       this.players.set(a.id, this.blank(a.id, a.name, a.hello));
       this.nextId = Math.max(this.nextId, a.id + 1);
       if (a.hello) this.seed = a.seed;
+      if (a.pub) this.pub = true;
     }
   }
 
@@ -82,7 +85,7 @@ export class RoomCore {
 
   attachment(id: number): PlayerAttachment | null {
     const p = this.players.get(id);
-    return p ? { id: p.id, name: p.name, hello: p.hello, seed: this.seed ?? 0 } : null;
+    return p ? { id: p.id, name: p.name, hello: p.hello, seed: this.seed ?? 0, pub: this.pub } : null;
   }
 
   /** Počet přihlášených hráčů */
@@ -196,6 +199,7 @@ export class RoomCore {
     if (this.count >= NET.MAX_PLAYERS) { this.reject(p.id, 'full'); return; }
     p.name = cleanName(m.name);
     p.hello = true;
+    if (this.count === 1) this.pub = m.pub === true;
     if (this.seed === null || this.count === 1) {
       // první hráč určí svět; se stejným seedem log úprav zůstává
       const seed = Number.isSafeInteger(m.seed) ? m.seed : 0;

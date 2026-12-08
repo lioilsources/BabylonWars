@@ -55,6 +55,8 @@ export class RoomClient {
   private lagAt = 0;
   private lagJumps = 0;
   private delayAt = 0;
+  /** přišli jsme přes „Hrát spolu“ (první hráč zveřejní místnost v lobby) */
+  pub = false;
 
   constructor(private tr: Transport, private name: string, private now: () => number, private seed = 0) {}
 
@@ -66,7 +68,7 @@ export class RoomClient {
     this.peers.clear();
     this.mobs.clear();
     this.outbox = [...this.unacked].map(([cid, op]) => ({ cid, op }));
-    this.out({ t: 'hello', proto: PROTO, name: this.name, seed: this.seed, epoch: this.epoch, since: this.seq });
+    this.out({ t: 'hello', proto: PROTO, name: this.name, seed: this.seed, epoch: this.epoch, since: this.seq, ...(this.pub ? { pub: true } : {}) });
     this.ping();
   }
 
@@ -188,7 +190,7 @@ export class RoomClient {
   /** Stav spojení předaný novému klientovi po výpadku (log, nepotvrzené úpravy) */
   adopt(prev: RoomClient): void {
     this.epoch = prev.epoch; this.seq = prev.seq; this.editsTotal = prev.editsTotal;
-    this.nextCid = prev.nextCid; this.unacked = prev.unacked;
+    this.nextCid = prev.nextCid; this.unacked = prev.unacked; this.pub = prev.pub;
     this.incoming.push(...prev.incoming);
   }
 

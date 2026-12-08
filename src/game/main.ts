@@ -51,7 +51,11 @@ import { TouchInput } from './input/touch';
 import { isTouch, loadSettings, saveSettings, TUNING, type Quality, type Settings } from './settings';
 import { FOG_COLOR, SKY_BASE, Sky } from './sky';
 import { createVoxelMaterials } from './voxel.material';
-import { registerServiceWorker } from './pwa';
+import { isNativeApp, registerServiceWorker } from './pwa';
+import { InvitePanel } from './hud/invite';
+import { lobbyInfo, quickCode } from './net/lobby';
+import { NET, PROTO } from '../net/protocol';
+import type { LobbyInfo } from '../net/lobby-core';
 import { ChatBridge } from './twitch';
 import './hud/hud.css';
 
@@ -283,10 +287,16 @@ async function boot(): Promise<void> {
   // z buildu (VITE_ROOMS_URL), na zkoušku ?rooms=wss://… v adrese.
   const ROOMS_URL = (params.get('rooms') ?? (import.meta.env.VITE_ROOMS_URL as string | undefined) ?? '').replace(/\/$/, '');
   if (!settings.pilotName) { settings.pilotName = `Pilot ${10 + Math.floor(Math.random() * 90)}`; save(); }
+  // Odkaz do místnosti: na webu adresa hry; v aplikaci z obchodu webová
+  // verze (capacitor://… by kamarádovi nefungovalo)
+  const PUBLIC_URL = 'https://lioilsources.github.io/BabylonWars/';
   const roomLink = (code: string): string => {
-    const u = new URL(location.href);
+    const u = new URL(isNativeApp() ? PUBLIC_URL : location.href);
     u.search = '';
+    u.hash = '';
     u.searchParams.set('room', code);
+    const custom = params.get('rooms');
+    if (custom) u.searchParams.set('rooms', custom);
     return u.toString();
   };
   const setRoomParam = (code: string | null): void => {
@@ -338,24 +348,85 @@ async function boot(): Promise<void> {
   if (roomParam !== null && net.configured && !net.join(roomParam)) konsole.say(t('net.badCode'));
   addEventListener('pagehide', () => net.leave(false));
 
-  // Úvodní obrazovka: zmizí prvním gestem (zároveň odemkne zvuk)
-  const start = document.getElementById('start')!;
-  const startText = (): void => { document.getElementById('start-go')!.textContent = t(isTouch ? 'start.tap' : 'start.click'); };
-  startText();
-  const hideStart = (): void => { start.classList.add('hidden'); };
-  for (const ev of ['pointerdown', 'keydown'] as const) addEventListener(ev, hideStart, { once: true });
-
   // Esc uvolní pointer lock → otevři nastavení (menu; svět běží dál)
   let ownUnlock = false;
   const withUnlock = (fn: () => void) => (): void => { ownUnlock = true; fn(); setTimeout(() => { ownUnlock = false; }, 100); };
   const openPanel = withUnlock(() => panel.open());
   const openConsole = withUnlock(() => konsole.open());
+
+  // Pozvánka (M3): bez místnosti založí novou (soukromou, mimo seznam her)
+  const invite = new InvitePanel(hudRoot, () => { net.leave(); setRoomParam(null); });
+  const openInvite = withUnlock(() => {
+    if (net.status === 'off' || !net.code) { const c = net.join(); if (c) setRoomParam(c); }
+    if (net.code) invite.open(net.code, roomLink(net.code), (net.client?.peers.size ?? 0) + 1);
+  });
+  document.getElementById('b-invite')!.classList.toggle('hidden', !net.configured);
+
   document.addEventListener('pointerlockchange', () => {
-    if (!document.pointerLockElement && !ownUnlock && document.hasFocus() && !konsole.isOpen) panel.open();
+    if (!document.pointerLockElement && !ownUnlock && document.hasFocus() && !konsole.isOpen && !invite.isOpen) panel.open();
+  });
+
+  // Úvodní obrazovka: zmizí prvním gestem (zároveň odemkne zvuk). S místnostmi
+  // nabídne „Hrát spolu“, živá čísla a otevřené hry (lobby, M3); přes odkaz
+  // (?room=) jde rovnou do místnosti a lobby se neptá.
+  const start = document.getElementById('start')!;
+  const lobbyEl = document.getElementById('lobby')!;
+  const together = document.getElementById('b-together') as HTMLButtonElement;
+  const startText = (): void => { document.getElementById('start-go')!.textContent = t(isTouch ? 'start.tap' : 'start.click'); };
+  startText();
+  let lobbyTimer = 0;
+  const onGesture = (e: Event): void => { if (!lobbyEl.contains(e.target as Node)) hideStart(); };
+  const hideStart = (): void => {
+    start.classList.add('hidden');
+    clearTimeout(lobbyTimer);
+    for (const ev of ['pointerdown', 'keydown'] as const) removeEventListener(ev, onGesture);
+  };
+  for (const ev of ['pointerdown', 'keydown'] as const) addEventListener(ev, onGesture);
+  const enterRoom = (code: string, pub: boolean): void => {
+    hideStart();
+    if (net.join(code, pub)) setRoomParam(code);
+  };
+  const renderLobby = (info: LobbyInfo | null): void => {
+    const stats = document.getElementById('lobby-stats')!, games = document.getElementById('lobby-games')!;
+    games.replaceChildren();
+    // jiná verze protokolu: do veřejných her by se stejně nepřipojil
+    const old = info !== null && info.proto !== PROTO;
+    together.disabled = old;
+    if (!info || old) { stats.textContent = t(old && info.proto > PROTO ? 'lobby.old' : 'lobby.down'); return; }
+    stats.textContent = info.online ? t('lobby.stats', info.online, info.games.length) : t('lobby.empty');
+    for (const g of info.games) {
+      const b = document.createElement('button');
+      b.textContent = t('lobby.game', g.code, g.players);
+      b.title = t('lobby.join');
+      b.addEventListener('click', () => enterRoom(g.code, true));
+      games.append(b);
+    }
+  };
+  const pollLobby = async (): Promise<void> => {
+    if (start.classList.contains('hidden')) return;
+    if (document.visibilityState === 'visible') {
+      const info = await lobbyInfo(ROOMS_URL);
+      if (!start.classList.contains('hidden')) renderLobby(info);
+    }
+    if (!start.classList.contains('hidden')) lobbyTimer = window.setTimeout(() => { void pollLobby(); }, NET.LOBBY_POLL_MS);
+  };
+  if (net.configured && roomParam === null) {
+    lobbyEl.classList.remove('hidden');
+    void pollLobby();
+  }
+  document.getElementById('b-solo')!.addEventListener('click', hideStart);
+  together.addEventListener('click', () => {
+    together.disabled = true;
+    void quickCode(ROOMS_URL).then((code) => {
+      if (code) { enterRoom(code, true); return; }
+      // lobby nedostupné: vlastní místnost a pozvánka odkazem
+      hideStart();
+      openInvite();
+    });
   });
 
   const onKey = (code: string): void => {
-    if (panel.isOpen) return;
+    if (panel.isOpen || invite.isOpen) return;
     if (code === 'KeyV') toggleView();
     else if (code === 'KeyM') toggleMode();
     else if (code === 'KeyZ') map.toggle();
@@ -376,7 +447,7 @@ async function boot(): Promise<void> {
   const touch = isTouch ? new TouchInput(hudRoot, input, () => cycleWeapon()) : null;
   if (touch) input.devices.push(touch);
   for (const [id, fn] of [['b-console', openConsole], ['b-mode', toggleMode], ['b-weapon', cycleWeapon], ['b-map', () => map.toggle()],
-    ['b-settings', openPanel], ['b-respawn', respawnHome]] as const) {
+    ['b-settings', openPanel], ['b-respawn', respawnHome], ['b-invite', openInvite]] as const) {
     document.getElementById(id)!.addEventListener('click', (e) => { e.stopPropagation(); fn(); });
   }
 

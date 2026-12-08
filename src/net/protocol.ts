@@ -31,6 +31,11 @@ export const NET = {
   RACE_DELAY: 3000,      // ms od /race do startu společného závodu (odpočet)
   RACE_COOLDOWN: 10_000, // nový společný závod nejdřív po tolika ms
   NAME_MAX: 24,
+  LOBBY_REPORT_MS: 30_000, // místnost se hlásí lobby nejméně tak často (alarm)…
+  LOBBY_TTL_MS: 75_000,    // …a po tolika ms bez hlášení z lobby zmizí
+  LOBBY_HOLD_MS: 60_000,   // rezervace místa po „Hrát spolu“, než hráč dorazí
+  LOBBY_LIST: 12,          // nejvýš tolik otevřených her v seznamu
+  LOBBY_POLL_MS: 15_000,   // klient se ptá lobby jen při viditelném seznamu her
 } as const;
 
 /** Kód místnosti: 5 znaků bez zaměnitelných (0/O, 1/I/L) */
@@ -54,9 +59,10 @@ export type ClientMsg =
   /**
    * seed = svět klienta; první hráč určí svět místnosti. epoch + since =
    * kterou verzi logu úprav klient zná a kolik z ní už má (po výpadku spojení
-   * dostane jen zbytek)
+   * dostane jen zbytek). pub = přišel přes „Hrát spolu“: první hráč tím
+   * místnost zveřejní v lobby (pozvánka odkazem ji nechá soukromou)
    */
-  | { t: 'hello'; proto: number; name: string; seed: number; epoch?: number; since?: number }
+  | { t: 'hello'; proto: number; name: string; seed: number; epoch?: number; since?: number; pub?: boolean }
   | { t: 'ping'; c: number }
   /** společný závod: start a kurz trati (trať z nich spočítá každý stejně) */
   | { t: 'race'; x: number; y: number; z: number; hx: number; hz: number; salt: number }
