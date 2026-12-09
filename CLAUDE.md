@@ -13,6 +13,7 @@ Odchylka od lang.md: komentáře v kódu česky (jako zdrojové repo DoggioWars,
 - `src/sim/`, `src/voxel/`, `src/gen/` — čisté, bez `@babylonjs/*` a DOM (vynucuje ESLint).
 - `src/game/` — Babylon, vstupy, HUD. `src/workers/` — chunk worker.
 - Laditelné konstanty: `src/sim/constants.ts` (1:1 z Lua), klient `TUNING` v `src/game/settings.ts`.
+- Ovladač: mapování jen v `src/game/input/gamepad-map.ts`, popis a pasti `docs/gamepad.md`.
 
 ## Zdroj pravdy
 - Lua originál: repo `lioilsources/DoggioWars` (lokálně cesta v `.env` → `DOGGIOWARS_DIR`).

@@ -86,7 +86,8 @@ Plán: [`Prompts/01-PLAN-multiplayer.md`](../Prompts/01-PLAN-multiplayer.md). Ta
 
 - **Rychlé povely** (žádný volný text, nic k moderování): `H` nebo tlačítko
   „Povely“ otevře lištu, `1`–`6` nebo klepnutí vybere (Ke mně!, Pomoc!,
-  Útok!, Letím tam, Díky!, Super!). Gamepad: Y = „Ke mně!“.
+  Útok!, Letím tam, Díky!, Super!). Ovladač: d-pad ← otevře lištu, ←/→ výběr,
+  A odešle, B zavře.
 - **Značka:** `G` (gamepad d-pad ↓) dá značku tam, kam míří zaměřovač (první
   skála do 800 m, jinak 300 m před lodí). Všichni ji vidí 10 s se jménem
   a vzdáleností, i na radaru. Jedna na hráče.

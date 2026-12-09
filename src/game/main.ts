@@ -46,6 +46,7 @@ import { SettingsPanel } from './hud/settings-panel';
 import { setLang, t, type I18nKey } from './i18n';
 import { Impostors } from './impostors';
 import { GamepadInput } from './input/gamepad';
+import { PAD, PAD_TAPS } from './input/gamepad-map';
 import { InputManager } from './input/input-manager';
 import { KeyboardMouse } from './input/keyboard-mouse';
 import { TouchInput } from './input/touch';
@@ -179,6 +180,7 @@ async function boot(): Promise<void> {
   const shipsView = new ShipsView(fighter, hudRoot, match);
   const map = new WorldMap(hudRoot, seed);
   const input = new InputManager();
+  const gamepad = new GamepadInput(settings);
   // 6DoF nemá „nahoru“: kamera vždy s plným náklonem lodi
   const tilt = (): number => (sim.ship.mode === 'sub' ? settings.subTilt : sim.ship.mode === 'space' ? 1 : settings.horizonTilt);
 
@@ -190,7 +192,7 @@ async function boot(): Promise<void> {
     save();
     if (announce) {
       hud.flash(t(`mode.${m}`), '#ffffff');
-      konsole.say(t(`mode.${m}Help`));
+      konsole.say(t(gamepad.active ? `mode.${m}HelpPad` : `mode.${m}Help`));
     }
   };
   const MODES: ShipMode[] = ['sub', 'fighter', 'space'];
@@ -237,6 +239,13 @@ async function boot(): Promise<void> {
     konsole.say(`${key}: ${String(settings[key])}`);
   };
 
+  // /gp: živý výpis ovladače uprostřed obrazovky (jako /gp v Luanti)
+  const gpEl = document.createElement('pre');
+  gpEl.id = 'gp';
+  gpEl.className = 'hidden';
+  hudRoot.append(gpEl);
+  const toggleGp = (): void => { gpEl.classList.toggle('hidden'); };
+
   const konsole: Console = new Console(hudRoot, {
     seed, teleport, pos: () => sim.ship.pos, say: (m) => konsole.say(m),
     setMode: (m) => setMode(m),
@@ -274,6 +283,7 @@ async function boot(): Promise<void> {
       return chat.active ? t('chat.status', settings.bridgeUrl, chat.status) : t('chat.none');
     },
     setChat: (on) => chat.setEnabled(on),
+    toggleGp,
     spawnMonster: (name) => {
       if (!(name in SPECIES)) return false;
       const s = sim.ship, f = vec3();
@@ -412,6 +422,11 @@ async function boot(): Promise<void> {
   };
   renderSays();
   const toggleSays = (): void => { saysEl.classList.toggle('hidden'); };
+  // ovladač: D-pad ←/→ vybírá povel, A odešle, B zavře
+  let saySel = 0;
+  const saysOpen = (): boolean => !saysEl.classList.contains('hidden');
+  const markSay = (): void => { saysEl.querySelectorAll('button').forEach((b, i) => b.classList.toggle('sel', i === saySel)); };
+  const openSays = (): void => { saySel = 0; saysEl.classList.remove('hidden'); markSay(); };
   document.getElementById('b-says')!.classList.toggle('hidden', !net.configured);
   // vyřazen pro nečinnost: první známka života připojí znovu
   const wakeNet = (): void => net.wake();
@@ -445,12 +460,15 @@ async function boot(): Promise<void> {
   const start = document.getElementById('start')!;
   const lobbyEl = document.getElementById('lobby')!;
   const together = document.getElementById('b-together') as HTMLButtonElement;
-  const startText = (): void => { document.getElementById('start-go')!.textContent = t(isTouch ? 'start.tap' : 'start.click'); };
+  const startText = (): void => {
+    document.getElementById('start-go')!.textContent = t(gamepad.active ? 'start.pad' : isTouch ? 'start.tap' : 'start.click');
+  };
   startText();
   let lobbyTimer = 0;
   const onGesture = (e: Event): void => { if (!lobbyEl.contains(e.target as Node)) hideStart(); };
   const hideStart = (): void => {
     start.classList.add('hidden');
+    void keepAwake();
     clearTimeout(lobbyTimer);
     for (const ev of ['pointerdown', 'keydown'] as const) removeEventListener(ev, onGesture);
   };
@@ -523,18 +541,64 @@ async function boot(): Promise<void> {
     else if (code === 'Slash' || code === 'NumpadDivide') openConsole();
   };
   input.devices.push(new KeyboardMouse(canvas, input, settings, onKey));
-  const gamepad = new GamepadInput(settings);
-  gamepad.onPress = (b) => {
+  // Ovladač (plán 02): kontexty v pořadí start → panely → povely → mapa/tabulka → let
+  gamepad.captured = () => panel.isOpen || invite.isOpen || konsole.isOpen;
+  gamepad.maskA = saysOpen;
+  gamepad.onPress = (i) => {
     net.wake();
-    if (b === 8) map.toggle(); else if (b === 9) panel.toggle(); else if (b === 12) cycleWeapon();
-    else if (b === 13) markAim(); else if (b === 3) net.say(0); else if (b === 15) fightButton();
+    const a = PAD_TAPS[i];
+    if (!start.classList.contains('hidden')) {
+      audio.unlock();
+      if (i === PAD.Y && !lobbyEl.classList.contains('hidden') && !together.disabled) together.click();
+      else hideStart();
+      return;
+    }
+    if (!a) return;
+    if (panel.isOpen) { if (a === 'back' || a === 'settings') panel.close(); return; }
+    if (invite.isOpen) { if (a === 'back') invite.close(); return; }
+    if (konsole.isOpen) { if (a === 'back') konsole.close(); return; }
+    if (saysOpen()) {
+      if (a === 'says' || a === 'fight') { saySel = (saySel + (a === 'says' ? NET.SAYS - 1 : 1)) % NET.SAYS; markSay(); return; }
+      if (a === 'confirm') { net.say(saySel); saysEl.classList.add('hidden'); return; }
+      if (a === 'back') { saysEl.classList.add('hidden'); return; }
+    }
+    if (a === 'back') {
+      if (map.open) map.toggle(); else if (fightHud.isBoardOpen) fightHud.toggleBoard();
+      return;
+    }
+    if (a === 'weapon') cycleWeapon();
+    else if (a === 'headlight') konsole.say(t(toggleSetting('headlight') ? 'headlight.on' : 'headlight.off'));
+    else if (a === 'view') toggleView();
+    else if (a === 'mode') toggleMode();
+    else if (a === 'mark') markAim();
+    else if (a === 'says') openSays();
+    else if (a === 'fight') fightButton();
+    else if (a === 'map') map.toggle();
+    else if (a === 'settings') openPanel();
   };
+  let padHelped = false;
+  gamepad.onBusy = () => {
+    net.wake();
+    if (!hudRoot.classList.contains('pad')) { hudRoot.classList.add('pad'); startText(); }
+    if (!padHelped && start.classList.contains('hidden')) { padHelped = true; konsole.say(`${t('help.pad')}\n${t('help.pad2')}`); }
+  };
+  // dotyk nebo klávesa vrátí ovládání na obrazovku (klávesa ne hned po
+  // ovladači: Android WebView může z tlačítek posílat i klávesy)
+  const padOff = (): void => {
+    if (!hudRoot.classList.contains('pad')) return;
+    gamepad.active = false;
+    hudRoot.classList.remove('pad');
+    startText();
+  };
+  addEventListener('pointerdown', padOff, { capture: true });
+  addEventListener('keydown', () => { if (performance.now() - gamepad.lastBusy > 500) padOff(); }, { capture: true });
   input.devices.push(gamepad);
   const touch = isTouch ? new TouchInput(hudRoot, input, () => cycleWeapon()) : null;
   if (touch) input.devices.push(touch);
   for (const [id, fn] of [['b-console', openConsole], ['b-mode', toggleMode], ['b-weapon', cycleWeapon], ['b-map', () => map.toggle()],
     ['b-settings', openPanel], ['b-respawn', respawnHome], ['b-invite', openInvite], ['b-says', toggleSays], ['b-fight', fightButton]] as const) {
-    document.getElementById(id)!.addEventListener('click', (e) => { e.stopPropagation(); fn(); });
+    const b = document.getElementById(id)!;
+    b.addEventListener('click', (e) => { e.stopPropagation(); b.blur(); fn(); });
   }
 
   // Ničení terénu (weapons.lua): tunel ve směru střely, kráter při zničení
@@ -758,7 +822,8 @@ async function boot(): Promise<void> {
     project(s.aim, aimEl);
     project(tmp, noseEl);
     const bl = collectBlips();
-    hud.update(sim, settings, bl);
+    hud.update(sim, settings, bl, gamepad.active);
+    if (!gpEl.classList.contains('hidden')) gpEl.textContent = gamepad.debug();
     map.draw(s.pos.x, s.pos.z, headingAngle(s.att), bl);
     if (race && !race.finished) projectPoint(race.nextCheckpoint, hud.raceWp, true);
     else hud.raceWp.style.display = 'none';
@@ -778,7 +843,7 @@ async function boot(): Promise<void> {
           + `${((chunks.stats.quads * 2 + impostors.triangles) / 1000).toFixed(0)}k tri · ${chunks.stats.meshes} meshů · ${impostors.count} impostorů`
           + ` · fronta ${chunks.stats.queued}+${chunks.stats.running} · job ${chunks.stats.jobMs.toFixed(1)} ms\n`
           + `${creatures.count} tvorů · ${shipsView.count} lodí · ${particles.count} částic · ${debris.count} sutin · ${world.edits.size} editací\n`
-          + `${engine.getRenderWidth()}×${engine.getRenderHeight()} · ${settings.quality} · ${audio.format}${gamepad.connected ? ' · gamepad' : ''}`
+          + `${engine.getRenderWidth()}×${engine.getRenderHeight()} · ${settings.quality} · ${audio.format}${gamepad.connected ? ` · ${gamepad.id.slice(0, 24)}` : ''}`
           + (net.summary ? `\n${net.summary}` : '');
       }
       statT = 0; frames = 0; worstMs = 0; chunks.stats.uploadMs = 0;
@@ -812,6 +877,15 @@ async function boot(): Promise<void> {
       if (sp.textContent !== d) sp.textContent = d;
     }
   }
+
+  // displej nezhasíná ani při hře jen ovladačem (zámek při skrytí karty padá)
+  async function keepAwake(): Promise<void> {
+    try { await (navigator as Navigator & { wakeLock?: { request(t: 'screen'): Promise<unknown> } }).wakeLock?.request('screen'); }
+    catch { /* nepodporováno nebo zamítnuto */ }
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && start.classList.contains('hidden')) void keepAwake();
+  });
 
   addEventListener('resize', () => engine.resize());
   (window as unknown as { bw: unknown }).bw = { engine, scene, sim, match, net, chunks, impostors, settings, input, instr, world, audio, map, panel, creatures, particles, debris, chat };

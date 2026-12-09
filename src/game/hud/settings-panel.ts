@@ -19,6 +19,7 @@ const ROWS: Opt[] = [
   { key: 'zoom', label: 'set.zoom', kind: 'range', min: -TUNING.zoomRange, max: TUNING.zoomRange, step: 0.05, fmt: (v) => `${(2 ** v).toFixed(2)}×` },
   { key: 'quality', label: 'set.quality', kind: 'select', options: [{ v: 'low', label: 'opt.low' }, { v: 'medium', label: 'opt.medium' }, { v: 'high', label: 'opt.high' }] },
   { key: 'mouseSens', label: 'set.mouseSens', kind: 'range', min: 0.0006, max: 0.006, step: 0.0002 },
+  { key: 'padSens', label: 'set.padSens', kind: 'range', min: 0.4, max: 2.5, step: 0.1 },
   { key: 'invertY', label: 'set.invertY', kind: 'check' },
   { key: 'music', label: 'set.music', kind: 'check' },
   { key: 'musicVolume', label: 'set.musicVolume', kind: 'range', min: 0, max: 1, step: 0.05 },
@@ -118,7 +119,7 @@ export class SettingsPanel {
     }
     const help = document.createElement('p');
     help.className = 'keys';
-    help.textContent = `${t('help.keys')}\n${t('help.keys2')}`;
+    help.textContent = `${t('help.keys')}\n${t('help.keys2')}\n\n${t('help.pad')}\n${t('help.pad2')}`;
     // autoři a licence (CC BY-SA vyžaduje uvedení i v obchodních buildech)
     const about = document.createElement('details');
     about.className = 'about';
