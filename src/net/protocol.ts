@@ -4,9 +4,10 @@
 // neúčtuje, slučování by jen přidalo zpoždění) a klient interpoluje se
 // zpožděním, které se přizpůsobí síti (INTERP_MIN…INTERP_MAX).
 // Čisté: bez DOM, WebSocketu a Babylonu — běží v prohlížeči i ve Workeru.
+import { WEAPON } from '../sim/weapons';
 
 /** Zvyš při každé nekompatibilní změně zpráv; starší klient dostane chybu `proto` */
-export const PROTO = 4;
+export const PROTO = 5;
 
 export const NET = {
   SEND_MS: 100,          // klient posílá stav 10× za sekundu
@@ -42,6 +43,20 @@ export const NET = {
   IDLE_KICK_MS: 120_000,   // místnost vyřadí hráče, který se tak dlouho nepohnul
   KEEPALIVE_MS: 5_000,     // stojící klient pošle stejný stav nejvýš jednou za tolik ms…
   HERE_MS: 30_000,         // …a sám v místnosti hlásí pohyb jen „here“ zprávou
+  FIGHT_MS: 600_000,       // Přestřelka (M4): 10 minut
+  FIGHT_DELAY: 5_000,      // ms od /fight do začátku (odpočet, rozlet k týmům)
+  FIGHT_COOLDOWN: 15_000,  // nová Přestřelka nejdřív po tolika ms od konce předchozí
+  HP: 100,                 // trup (role s jiným trupem přijdou v M4 část 2)
+  GUN_DAMAGE: WEAPON.GUN_DAMAGE,     // kanón a vrták proti lodím (zdroj: sim/weapons.ts)
+  DRILL_DAMAGE: WEAPON.DRILL_DAMAGE,
+  WAVE_MS: 10_000,         // respawn ve vlnách po 10 s od začátku zápasu…
+  WAVE_MIN_MS: 3_000,      // …ale nejdřív tolik ms po sestřelu
+  PROTECT_MS: 3_000,       // nezranitelnost po spawnu
+  HIT_RANGE: 380,          // m: dostřel 300 + rozptyl zpoždění pozic
+  HIT_BURST: 4,            // zásahy od střelce: krátká dávka…
+  HIT_REFILL_MS: 100,      // …dlouhodobě nejvýš 10 za sekundu (kadence kanónu 0,15 s)
+  HURT_MAX: 255,           // vlastní poškození (náraz) v jedné zprávě
+  FEED: 5,                 // řádků v přehledu sestřelů
 } as const;
 
 /** Kód místnosti: 5 znaků bez zaměnitelných (0/O, 1/I/L) */
@@ -78,7 +93,17 @@ export type ClientMsg =
   | { t: 'say'; k: number }
   | { t: 'mark'; x: number; y: number; z: number }
   /** sám v místnosti: pohnul jsem se (stavy neposílám, není komu) */
-  | { t: 'here' };
+  | { t: 'here' }
+  /** Přestřelka: založ zápas; zásah cizí lodi (w: 0 kanón, 1 vrták); vlastní poškození (náraz) */
+  | { t: 'fight' }
+  | { t: 'hit'; id: number; w: number }
+  | { t: 'hurt'; d: number };
+
+/** Hráč v Přestřelce: tým, skóre a kdy se vrátí do hry (0 = žije) */
+export interface FighterInfo { id: number; team: 1 | 2; kills: number; deaths: number; hp: number; back: number }
+
+/** Stav Přestřelky: začátek, konec (čas místnosti), skóre týmů, hráči */
+export interface FightInfo { at: number; end: number; score: [number, number]; players: FighterInfo[] }
 
 export interface RaceStart { x: number; y: number; z: number; hx: number; hz: number; salt: number }
 
@@ -93,6 +118,14 @@ export type ServerMsg =
   | { t: 'result'; id: number; time: number; cp: number; cpTotal: number }
   | { t: 'say'; id: number; k: number }
   | { t: 'mark'; id: number; x: number; y: number; z: number }
+  /** Přestřelka: celý stav (začátek, příchod hráče); null = žádná neběží */
+  | { t: 'fight'; fight: FightInfo | null }
+  /** nové životy po zásahu nebo nárazu (by = střelec, 0 = náraz) */
+  | { t: 'hp'; id: number; hp: number; by: number }
+  /** sestřel (by = 0: náraz); `back` = čas místnosti, kdy se vrátí (vlna) */
+  | { t: 'kill'; id: number; by: number; back: number; score: [number, number] }
+  /** konec Přestřelky s konečným skóre */
+  | { t: 'end'; score: [number, number]; players: FighterInfo[] }
   /** idle = vyřazen pro nečinnost (připojí se znovu, až se hráč pohne) */
   | { t: 'error'; code: 'proto' | 'full' | 'hello' | 'idle' };
 

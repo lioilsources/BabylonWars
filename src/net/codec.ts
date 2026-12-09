@@ -32,6 +32,8 @@ const ENTRY = 2 + 8 + STATE_BODY;
 const SNAP_HEAD = 1 + 8 + 1;
 
 export const FLAG_DEAD = 1, FLAG_BOOST = 2;
+/** drží spoušť (kanón / vrták) — ostatní kreslí střely; výkrut = nezranitelnost */
+export const FLAG_FIRE = 4, FLAG_DRILL = 8, FLAG_IFRAME = 16;
 export const MODES = ['sub', 'fighter', 'space'] as const;
 
 export interface NetState {
@@ -239,6 +241,13 @@ export function decodeState(buf: ArrayBuffer, out: NetState = newNetState()): { 
   const t = dv.getFloat64(1, true);
   readBody(dv, 9, out);
   return Number.isFinite(t) && finite(out) ? { t, s: out } : null;
+}
+
+/** Z těla stavu jen pozice a příznaky (kontrola zásahu v místnosti) */
+export function bodyPos(body: Uint8Array, out: Vec3): number {
+  const dv = new DataView(body.buffer, body.byteOffset, body.byteLength);
+  out.x = dv.getFloat32(0, true); out.y = dv.getFloat32(4, true); out.z = dv.getFloat32(8, true);
+  return dv.getUint8(33);
 }
 
 /** Tělo (bez typu a času) pro snímek */

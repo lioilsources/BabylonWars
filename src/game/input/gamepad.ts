@@ -7,7 +7,7 @@ import { TUNING, type Settings } from '../settings';
 import type { InputDevice } from './input-manager';
 
 /** hrany tlačítek: Back/View mapa, Start/Menu nastavení, d-pad ↑ zbraň, ↓ značka, Y povel */
-const PRESS = [3, 8, 9, 12, 13];
+const PRESS = [3, 8, 9, 12, 13, 15];
 
 const dz = (v: number): number => {
   const d = TUNING.gamepadDeadzone;

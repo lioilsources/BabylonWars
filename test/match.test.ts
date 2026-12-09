@@ -155,6 +155,47 @@ describe('Match (M0)', () => {
     expect(m.remove(r.id)).toBe(true);
   });
 
+  it('Přestřelka: zásah hráče ze sítě jen nahlásí, vlastní poškození jde místnosti', () => {
+    const { m } = duel(2);
+    const r = m.addRemote('Ana', 2)!;
+    r.sim.ship.pos.x = 0; r.sim.ship.pos.y = 500; r.sim.ship.pos.z = 30;
+    m.pvp = true;
+    m.local.roomHp = true;
+    const f = emptyInput();
+    f.fire = true;
+    const ev: MatchEvent[] = [];
+    for (let i = 0; i < 30; i++) { m.tick(f, 1, TICK_DT); ev.push(...m.events); m.events.length = 0; }
+    const hits = ev.filter((e) => e.type === 'hit' && e.target === r.id);
+    expect(hits.length).toBeGreaterThan(0);
+    expect(hits[0]).toMatchObject({ by: m.localId, remote: true, drill: false });
+    expect(r.sim.ship.hp).toBe(100); // rozhodne místnost
+    // spoluhráč ze sítě zásah nedostane
+    r.team = 1;
+    ev.length = 0;
+    for (let i = 0; i < 30; i++) { m.tick(f, 1, TICK_DT); ev.push(...m.events); m.events.length = 0; }
+    expect(ev.some((e) => e.type === 'hit' && e.target === r.id)).toBe(false);
+    // vlastní poškození: jen událost, životy a smrt řídí síť
+    m.local.events.length = 0;
+    m.local.damage(500, true);
+    expect(m.local.ship.hp).toBe(100);
+    expect(m.local.dead).toBe(false);
+    expect(m.local.events).toContainEqual({ type: 'hurt', damage: 500 });
+    m.local.kill();
+    for (let i = 0; i < 600; i++) m.tick(emptyInput(), 1, TICK_DT);
+    expect(m.local.dead).toBe(true); // bez vlny se sám nevrátí
+  });
+
+  it('cizí střely se kreslí podle příznaku spouště, nikoho nezasáhnou', () => {
+    const { m, target } = duel(2);
+    const r = m.addRemote('Ana', 2)!;
+    r.sim.ship.pos.z = -60; r.sim.ship.pos.y = 500;
+    r.firing = 1;
+    for (let i = 0; i < 30; i++) m.tick(emptyInput(), 1, TICK_DT);
+    expect(r.sim.weapons.bullets.some((b) => b.alive)).toBe(true);
+    expect(target.sim.ship.hp).toBe(100);
+    expect(m.local.ship.hp).toBe(100);
+  });
+
   it('boti: strop lodí a úklid', () => {
     const w = emptyWorld();
     const m = new Match(w, new Sim(w, { x: 0, y: 500, z: 0, yaw: 0 }, 'sub', 'free'));

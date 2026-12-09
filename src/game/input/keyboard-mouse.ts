@@ -15,7 +15,7 @@ export class KeyboardMouse implements InputDevice {
       if (e.repeat) return;
       this.keys.add(e.code);
       this.onKey(e.code);
-      if (e.code === 'Space' || e.code.startsWith('Arrow') || e.code === 'Slash') e.preventDefault();
+      if (e.code === 'Space' || e.code.startsWith('Arrow') || e.code === 'Slash' || e.code === 'Tab') e.preventDefault();
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
     window.addEventListener('blur', () => { this.keys.clear(); this.buttons = 0; });

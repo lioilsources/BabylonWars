@@ -417,3 +417,105 @@ describe('M3: nečinní, šetření zpráv, povely a značky', () => {
     expect(b.events.length).toBe(before);
   });
 });
+
+describe('M4: Přestřelka (životy a zásahy v místnosti)', () => {
+  // obě lodě 100 m od sebe, hýbou se (místnost zná jejich polohu ze stavů)
+  const near = (k: number, ms: number, flags = 0): NetState => { const s = st(k * 100 + Math.sin(ms / 500), 300, 0); s.flags = flags; return s; };
+  const setup = (seed: number): { net: FakeNet; a: RoomClient; b: RoomClient } => {
+    const net = new FakeNet(new Rng(seed));
+    const a = net.connect('Ana'), b = net.connect('Bo');
+    net.run(1500, (now) => { a.update(near(0, now)); b.update(near(1, now)); });
+    return { net, a, b };
+  };
+  const of = <T extends RoomClient['events'][number]['type']>(c: RoomClient, type: T) =>
+    c.events.filter((e): e is Extract<RoomClient['events'][number], { type: T }> => e.type === type);
+
+  it('zápas: týmy střídavě, zásahy ubírají životy, sestřel do skóre, návrat ve vlně', () => {
+    const { net, a, b } = setup(21);
+    a.fight();
+    net.run(500, (now) => { a.update(near(0, now)); b.update(near(1, now)); });
+    const f = of(b, 'fight')[0].fight!;
+    expect(f.players.map((p) => [p.id, p.team])).toEqual([[a.id, 1], [b.id, 2]]);
+    // před začátkem a během ochrany po spawnu zásahy neplatí
+    a.hit(b.id, false);
+    net.run(f.at + NET.PROTECT_MS - net.now + 200, (now) => { a.update(near(0, now)); b.update(near(1, now)); });
+    expect(of(b, 'hp')).toHaveLength(0);
+    // 13 × 8 = 104 ≥ 100: sestřel
+    let shots = 0, last = 0;
+    net.run(4000, (now) => {
+      a.update(near(0, now)); b.update(near(1, now));
+      if (shots < 13 && now - last >= 160) { last = now; shots++; a.hit(b.id, false); }
+    });
+    const hps = of(b, 'hp').map((e) => e.hp);
+    expect(hps.slice(0, 3)).toEqual([92, 84, 76]);
+    const kill = of(a, 'kill')[0];
+    expect(kill).toMatchObject({ id: b.id, by: a.id, score: [1, 0] });
+    // vlna: násobek WAVE_MS od začátku, nejdřív WAVE_MIN_MS po sestřelu
+    expect((kill.back - f.at) % NET.WAVE_MS).toBe(0);
+    // mrtvý nejde zasáhnout ani střílet
+    const before = of(b, 'hp').length;
+    a.hit(b.id, false); b.hit(a.id, false);
+    net.run(300, () => {});
+    expect(of(b, 'hp').length).toBe(before);
+    // po návratu (a ochraně) jde zase zasáhnout, s plným trupem
+    net.run(kill.back + NET.PROTECT_MS + 200 - net.now, (now) => { a.update(near(0, now)); b.update(near(1, now)); });
+    a.hit(b.id, true);
+    net.run(300, (now) => { a.update(near(0, now)); b.update(near(1, now)); });
+    expect(of(b, 'hp').at(-1)).toMatchObject({ id: b.id, hp: NET.HP - NET.DRILL_DAMAGE, by: a.id });
+  });
+
+  it('místnost zahodí podezřelé zásahy: vlastní tým, dostřel, výkrut, kadence', () => {
+    const { net, a, b } = setup(22);
+    const c = net.connect('Cyd');
+    net.run(1000, (now) => { a.update(near(0, now)); b.update(near(1, now)); c.update(near(2, now)); });
+    a.fight();
+    let flagsB = 0, far = false;
+    const step = (now: number): void => { a.update(near(0, now)); b.update(near(far ? 10 : 1, now, flagsB)); c.update(near(2, now)); };
+    net.run(NET.FIGHT_DELAY + NET.PROTECT_MS + 500, step);
+    // a, c tým 1; b tým 2
+    expect(of(c, 'fight')[0].fight!.players.find((p) => p.id === c.id)!.team).toBe(1);
+    a.hit(c.id, false);                                   // vlastní tým
+    flagsB = 16;                                          // výkrut (FLAG_IFRAME)
+    net.run(300, step);
+    a.hit(b.id, false);
+    net.run(300, step);
+    flagsB = 0; far = true;                               // 1000 m daleko
+    net.run(300, step);
+    a.hit(b.id, false);
+    net.run(300, step);
+    expect(of(a, 'hp')).toHaveLength(0);
+    far = false;
+    net.run(300, step);
+    for (let i = 0; i < 20; i++) a.hit(b.id, false);      // dávka naráz: jen HIT_BURST
+    net.run(500, step);
+    expect(of(a, 'hp')).toHaveLength(NET.HIT_BURST);
+  });
+
+  it('náraz bere životy (bez bodu), pozdní příchozí do menšího týmu, konec všem', () => {
+    const { net, a, b } = setup(23);
+    a.fight();
+    const step = (now: number): void => { a.update(near(0, now)); b.update(near(1, now)); };
+    net.run(NET.FIGHT_DELAY + NET.PROTECT_MS + 500, step);
+    b.hurt(500); // nesmysl
+    b.hurt(60); b.hurt(60);
+    net.run(500, step);
+    expect(of(a, 'kill')[0]).toMatchObject({ id: b.id, by: 0, score: [0, 0] });
+    const c = net.connect('Cyd');
+    net.run(1000, (now) => { step(now); c.update(near(2, now)); });
+    const fc = of(c, 'fight').at(-1)!.fight!;
+    expect(fc.players.find((p) => p.id === c.id)!.team).toBe(1);
+    expect(of(a, 'fight').at(-1)!.fight!.players).toHaveLength(3);
+    net.run(NET.FIGHT_MS, (now) => { step(now); c.update(near(2, now)); });
+    for (const x of [a, b, c]) expect(of(x, 'end')).toHaveLength(1);
+    expect(of(a, 'end')[0].players.find((p) => p.id === b.id)).toMatchObject({ deaths: 1, kills: 0 });
+    // po konci zásahy neplatí; nová přestřelka až po FIGHT_COOLDOWN
+    const n = of(a, 'fight').length;
+    a.fight();
+    net.run(500, step);
+    expect(of(a, 'fight')).toHaveLength(n);
+    net.run(NET.FIGHT_COOLDOWN, step);
+    a.fight();
+    net.run(500, step);
+    expect(of(a, 'fight')).toHaveLength(n + 1);
+  });
+});

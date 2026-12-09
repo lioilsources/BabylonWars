@@ -465,6 +465,10 @@ respawnu, přehled sestřelů, tabulka skóre, výběr role, mód Přestřelka.
 **Akceptace:** 2v2 deset minut; nikdo nehlásí „trefil jsem a nic“; skóre je
 u všech stejné; role se hrají znatelně jinak.
 
+**Stav:** první část hotová (životy a skóre v místnosti, zásahy hlášené
+střelcem s kontrolou, týmy a barvy, vlny respawnu, přehled sestřelů, tabulka
+skóre, mód Přestřelka; `docs/multiplayer.md`). Zbývá výběr role.
+
 ### M5 — Vlajka: Obléhání a CTF (L)
 Automat vlajky v `RoomCore`, přihrávka, výběr arény ze seedu, průběh zápasu
 (příprava, hra, poločas, konec), HUD (stav vlajky, značky, čas), bodování,
