@@ -100,6 +100,37 @@ Plán: [`Prompts/01-PLAN-multiplayer.md`](../Prompts/01-PLAN-multiplayer.md). Ta
   při každé zprávě a z alarmu objektu). Hra napíše proč a první klávesa,
   dotyk, gamepad nebo návrat na kartu ji připojí zpět, i s logem úprav.
 
+## Přestřelka: životy, zásahy, týmy (M4)
+
+- **Začátek:** `/fight`, tlačítko „Přestřelka“ nebo gamepad d-pad →. Zápas
+  je pro celou místnost, začne za 5 s a trvá 10 minut; vyhrává tým s víc
+  sestřely. Týmy (modří, červení) se rozdělí střídavě podle pořadí příchodu,
+  pozdní příchozí jde do menšího týmu a hned do hry. Další zápas nejdřív
+  15 s po konci předchozího.
+- **Autorita:** životy, sestřely a skóre drží místnost. Klient své poškození
+  nepočítá (`Sim.roomHp`): náraz do terénu pošle jako `hurt`, zásah cizí lodi
+  jako `hit` (kanón 8, vrták 4; o poškození rozhoduje místnost, ne klient).
+- **Kontrola zásahu:** zápas běží, střelec i cíl žijí, jiný tým, cíl není
+  3 s po spawnu ani ve výkrutu (příznak `FLAG_IFRAME` ve stavu), vzdálenost
+  podle posledních stavů nejvýš 380 m (dostřel 300 m + zpoždění), nejvýš
+  4 zásahy naráz a dlouhodobě 10 za sekundu. Neplatný zásah místnost tiše
+  zahodí. Zásahový kříž zaměřovače se rozsvítí až po potvrzení z místnosti
+  (zpráva `hp`), takže „trefil jsem a nic“ je vidět hned.
+- **Respawn ve vlnách:** sestřelený se vrátí v nejbližší vlně (každých 10 s
+  od začátku zápasu, nejdřív 3 s po sestřelu) u svého týmu: modří západně,
+  červení východně od domovského ostrova, v řadě po 15 m. Pak má 3 s
+  nezranitelnost.
+- **Střely ostatních:** stav nese příznak spouště (`FLAG_FIRE`, `FLAG_DRILL`)
+  a klient podle něj kreslí cizí střely. Ty nikoho nezasáhnou a díry od nich
+  přijdou logem úprav od střelce.
+- **HUD:** skóre týmů a zbývající čas nahoře, „Návrat za N s“, přehled
+  sestřelů vlevo, tabulka skóre na `Tab` (tlačítko „Přestřelka“ za zápasu),
+  na konci sama s výsledkem.
+- Stav zápasu žije jen v paměti objektu. Při hře objekt nespí; kdyby se
+  konec ztratil (výpadek), klient zápas ukončí sám 5 s po jeho čase.
+- Výběr role (trup a rychlost podle lodi, `src/sim/classes.ts`) přijde ve
+  druhé části M4.
+
 ## První nasazení (ruční kroky v účtu)
 
 1. Účet Cloudflare (free plán stačí). V dashboardu **Workers & Pages** jednou

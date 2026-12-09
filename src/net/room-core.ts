@@ -5,12 +5,24 @@
 // WebSockety a úložištěm; testy ji pouští přes falešný transport.
 // Monstra řídí správce (nejdéle připojený = nejnižší id); jeho tvory
 // přepošle ostatním, od jiných je zahodí. Společný závod: místnost určí čas
-// startu a pošle ho všem. V M4+ sem přibude autorita (životy, vlajka, skóre).
+// startu a pošle ho všem.
+// Přestřelka (M4): místnost drží životy, týmy a skóre. Zásah hlásí střelec
+// (vidí cíl tam, kde ho kreslí) a místnost ho ověří: zápas běží, oba žijí,
+// jiný tým, cíl není chráněný po spawnu ani ve výkrutu, vzdálenost podle
+// posledních stavů a kadence. Sestřelený se vrátí v nejbližší vlně.
+// Stav zápasu žije jen v paměti (hibernace ho zahodí; při hře se nespí).
 import {
-  decodeClient, decodeState, encodeEdits, encodeMobs, encodeSnap, logEntry, MSG_EDIT, MSG_STATE, newNetState, stateBody,
+  bodyPos, decodeClient, decodeState, encodeEdits, FLAG_IFRAME, encodeMobs, encodeSnap, logEntry, MSG_EDIT, MSG_STATE, newNetState, stateBody,
   type InEdit, type SnapEntry,
 } from './codec';
-import { cleanName, NET, PROTO, type ClientMsg, type ServerMsg } from './protocol';
+import { cleanName, NET, PROTO, type ClientMsg, type FightInfo, type FighterInfo, type ServerMsg } from './protocol';
+
+interface Fighter extends FighterInfo {
+  /** do kdy je chráněný po spawnu; žetony zásahů */
+  protect: number; htokens: number; hrefill: number;
+}
+
+interface Fight { at: number; end: number; score: [number, number]; f: Map<number, Fighter> }
 
 export interface RoomIO {
   send(id: number, data: string | ArrayBuffer): void;
@@ -55,6 +67,10 @@ export class RoomCore {
   private lastRace = -Infinity;
   /** veřejná místnost (v seznamu her lobby); určí první hráč */
   pub = false;
+  private fight: Fight | null = null;
+  private lastFight = -Infinity;
+  private pa = { x: 0, y: 0, z: 0 };
+  private pb = { x: 0, y: 0, z: 0 };
 
   constructor(private io: RoomIO, private now: () => number, private store?: RoomStore, private rand = Math.random) {
     const d = store?.load();
@@ -146,6 +162,13 @@ export class RoomCore {
    */
   sweep(): void {
     const now = this.now();
+    const f = this.fight;
+    if (f && now >= f.end) {
+      this.fight = null;
+      this.lastFight = now;
+      const end = JSON.stringify({ t: 'end', score: f.score, players: this.fighters(f) } satisfies ServerMsg);
+      for (const o of this.players.values()) if (o.hello) this.io.send(o.id, end);
+    }
     for (const p of [...this.players.values()]) {
       if (!p.hello || now - p.active <= NET.IDLE_KICK_MS) continue;
       this.send(p.id, { t: 'error', code: 'idle' });
@@ -158,6 +181,7 @@ export class RoomCore {
     const p = this.players.get(id);
     if (!p) return;
     this.players.delete(id);
+    this.fight?.f.delete(id);
     if (p.hello) this.broadcast({ t: 'leave', id }, id);
     this.save(true);
   }
@@ -216,6 +240,9 @@ export class RoomCore {
     }
     if (m?.t === 'here' && p.hello) { p.active = this.now(); return; }
     if ((m?.t === 'say' || m?.t === 'mark') && p.hello) { this.signal(p, m); return; }
+    if (m?.t === 'fight' && p.hello) { this.startFight(); return; }
+    if (m?.t === 'hit' && p.hello) { this.hit(p, m.id, m.w); return; }
+    if (m?.t === 'hurt' && p.hello) { this.hurt(p, m.d); return; }
     if (m?.t !== 'hello' || p.hello) return;
     if (m.proto !== PROTO) { this.reject(p.id, 'proto'); return; }
     if (this.count >= NET.MAX_PLAYERS) { this.reject(p.id, 'full'); return; }
@@ -233,6 +260,99 @@ export class RoomCore {
     const since = m.epoch === this.epoch && Number.isSafeInteger(m.since) && m.since! >= 0 ? Math.min(m.since!, this.log.length) : 0;
     this.replay(p.id, since);
     this.broadcast({ t: 'join', id: p.id, name: p.name }, p.id);
+    if (this.fight) {
+      // příchozí do menšího týmu, hned do hry (s ochranou po spawnu)
+      this.enlist(this.fight, p.id, this.smaller(this.fight), Math.max(this.now(), this.fight.at));
+      this.sendFight();
+    }
+  }
+
+  /** Přestřelka: začne za FIGHT_DELAY, týmy střídavě podle pořadí příchodu */
+  private startFight(): void {
+    const now = this.now();
+    if (this.fight || now - this.lastFight < NET.FIGHT_COOLDOWN) return;
+    const at = now + NET.FIGHT_DELAY;
+    const f: Fight = { at, end: at + NET.FIGHT_MS, score: [0, 0], f: new Map() };
+    let i = 0;
+    for (const o of [...this.players.values()].filter((q) => q.hello).sort((a, b) => a.id - b.id))
+      this.enlist(f, o.id, (i++ % 2 + 1) as 1 | 2, at);
+    this.fight = f;
+    this.sendFight();
+  }
+
+  private enlist(f: Fight, id: number, team: 1 | 2, back: number): void {
+    f.f.set(id, { id, team, kills: 0, deaths: 0, hp: NET.HP, back, protect: back + NET.PROTECT_MS, htokens: NET.HIT_BURST, hrefill: this.now() });
+  }
+
+  private smaller(f: Fight): 1 | 2 {
+    let a = 0, b = 0;
+    for (const x of f.f.values()) if (x.team === 1) a++; else b++;
+    return a <= b ? 1 : 2;
+  }
+
+  private fighters(f: Fight): FighterInfo[] {
+    return [...f.f.values()].map(({ id, team, kills, deaths, hp, back }) => ({ id, team, kills, deaths, hp, back }));
+  }
+
+  private sendFight(): void {
+    const f = this.fight;
+    const info: FightInfo | null = f ? { at: f.at, end: f.end, score: f.score, players: this.fighters(f) } : null;
+    const s = JSON.stringify({ t: 'fight', fight: info } satisfies ServerMsg);
+    for (const o of this.players.values()) if (o.hello) this.io.send(o.id, s);
+  }
+
+  /** Sestřelený se vrátil (nastala jeho vlna): plný trup, ochrana */
+  private revive(x: Fighter, now: number): void {
+    if (x.back && now >= x.back) { x.protect = x.back + NET.PROTECT_MS; x.back = 0; x.hp = NET.HP; }
+  }
+
+  /** Zápas běží a hráč v něm žije */
+  private live(id: number): Fighter | null {
+    const f = this.fight, now = this.now();
+    if (!f || now < f.at || now >= f.end) return null;
+    const x = f.f.get(id);
+    if (!x) return null;
+    this.revive(x, now);
+    return x.back ? null : x;
+  }
+
+  /** Zásah hlášený střelcem; místnost ho ověří a rozhodne */
+  private hit(p: Player, targetId: unknown, w: unknown): void {
+    const now = this.now();
+    if (typeof targetId !== 'number' || targetId === p.id) return;
+    const s = this.live(p.id), t = this.live(targetId), tp = this.players.get(targetId);
+    if (!s || !t || !tp || s.team === t.team || now < t.protect) return;
+    if (!p.body || !tp.body) return;
+    bodyPos(p.body, this.pa);
+    if (bodyPos(tp.body, this.pb) & FLAG_IFRAME) return;
+    const a = this.pa, b = this.pb;
+    if (Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) > NET.HIT_RANGE) return;
+    const add = Math.floor((now - s.hrefill) / NET.HIT_REFILL_MS);
+    if (add > 0) { s.htokens = Math.min(NET.HIT_BURST, s.htokens + add); s.hrefill += add * NET.HIT_REFILL_MS; }
+    if (s.htokens < 1) return;
+    s.htokens--;
+    this.damage(t, w === 1 ? NET.DRILL_DAMAGE : NET.GUN_DAMAGE, s);
+  }
+
+  /** Vlastní poškození (náraz do terénu, bot); ne během ochrany po spawnu */
+  private hurt(p: Player, d: unknown): void {
+    if (typeof d !== 'number' || !(d > 0 && d <= NET.HURT_MAX)) return;
+    const t = this.live(p.id);
+    if (t && this.now() >= t.protect) this.damage(t, Math.round(d), null);
+  }
+
+  private damage(t: Fighter, d: number, by: Fighter | null): void {
+    const f = this.fight!, now = this.now();
+    t.hp = Math.max(0, t.hp - d);
+    const s = JSON.stringify({ t: 'hp', id: t.id, hp: t.hp, by: by?.id ?? 0 } satisfies ServerMsg);
+    for (const o of this.players.values()) if (o.hello) this.io.send(o.id, s);
+    if (t.hp > 0) return;
+    t.deaths++;
+    if (by) { by.kills++; f.score[by.team - 1]++; }
+    // nejbližší vlna, nejdřív WAVE_MIN_MS po sestřelu
+    t.back = f.at + Math.ceil((now + NET.WAVE_MIN_MS - f.at) / NET.WAVE_MS) * NET.WAVE_MS;
+    const k = JSON.stringify({ t: 'kill', id: t.id, by: by?.id ?? 0, back: t.back, score: f.score } satisfies ServerMsg);
+    for (const o of this.players.values()) if (o.hello) this.io.send(o.id, k);
   }
 
   /** Společný závod: start za RACE_DELAY všem; nejvýš jeden za RACE_COOLDOWN */

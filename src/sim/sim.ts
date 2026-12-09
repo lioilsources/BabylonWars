@@ -23,6 +23,10 @@ export class Sim {
   readonly events: SimEvent[] = [];
   readonly weapons = new Weapons();
   race: Race | null = null;
+  /** životy drží místnost (Přestřelka): poškození jen hlásí událostí 'hurt', smrt a návrat řídí síť */
+  roomHp = false;
+  /** spoušť v posledním ticku (ostatní hráči podle ní kreslí střely) */
+  firing = false;
   private te: TrickEvents = { tap: 0, double: 0, holdJump: 0 };
   private from: Vec3 = vec3();
 
@@ -46,7 +50,8 @@ export class Sim {
     this.time += dt;
     const s = this.ship, now = this.time, ev = this.events;
     this.weapons.step(dt, this.world.isSolid, ev);
-    this.weapons.trigger(inp.fire && !this.dead, s, dt, ev);
+    this.firing = inp.fire && !this.dead;
+    this.weapons.trigger(this.firing, s, dt, ev);
     if (this.race && !this.race.step(dt, s.pos, this.pilot, ev)) this.race = null;
     if (this.dead) {
       this.respawnTimer -= dt;
@@ -107,8 +112,17 @@ export class Sim {
   damage(amount: number, bypassIframes = false): void {
     const s = this.ship;
     if (this.dead || (!bypassIframes && s.iframes > 0)) return;
+    if (this.roomHp) { if (amount > 0) this.events.push({ type: 'hurt', damage: amount }); return; }
     s.hp = Math.max(0, s.hp - amount);
     if (s.hp <= 0) this.die();
+  }
+
+  /** Sestřel od místnosti: návrat řídí síť (respawn ve vlně) */
+  kill(): void {
+    if (this.dead) return;
+    this.ship.hp = 0;
+    this.die();
+    this.respawnTimer = Infinity;
   }
 
   private die(): void {

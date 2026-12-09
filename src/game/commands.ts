@@ -22,6 +22,8 @@ export interface CommandContext {
   clearBots(): number;
   /** /room: undefined = nová místnost (nebo stav, když už v nějaké jsem), 'off' = odejít */
   room(arg: string | undefined): void;
+  /** /fight: Přestřelka pro místnost */
+  fight(): void;
   species: readonly string[];
   /** chatbridge: '' = vypnout; vrací stav */
   setBridge(url: string | null): string;
@@ -112,6 +114,7 @@ const COMMANDS: Record<string, { help: () => string; run: Handler }> = {
     help: () => t('cmd.room'),
     run: (args, ctx) => ctx.room(args[0]),
   },
+  fight: { help: () => t('cmd.fight'), run: (_a, ctx) => ctx.fight() },
   bridge: {
     help: () => t('cmd.bridge'),
     run: (args, ctx) => {

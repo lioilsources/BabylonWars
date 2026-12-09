@@ -20,7 +20,7 @@ import { WEAPON } from '../sim/weapons';
 import { emptyInput } from '../sim/input';
 import { qaxis, qcopy, qslerp, quat, vec3, type Quat, type Vec3 } from '../sim/math';
 import { Sim } from '../sim/sim';
-import { Match } from '../sim/match';
+import { KILL_POINTS, Match } from '../sim/match';
 import type { WorldQuery } from '../sim/world-query';
 import { VoxelWorld } from '../voxel/world';
 import type { CarveResult } from '../voxel/carve';
@@ -54,6 +54,7 @@ import { FOG_COLOR, SKY_BASE, Sky } from './sky';
 import { createVoxelMaterials } from './voxel.material';
 import { isNativeApp, registerServiceWorker } from './pwa';
 import { InvitePanel } from './hud/invite';
+import { FightHud } from './hud/fight';
 import { lobbyInfo, quickCode } from './net/lobby';
 import { NET, PROTO } from '../net/protocol';
 import type { LobbyInfo } from '../net/lobby-core';
@@ -199,7 +200,8 @@ async function boot(): Promise<void> {
     hud.flash(t(`weapon.${w}`), w === 'drill' ? '#ff9a3c' : '#ffffff');
   };
   const toggleView = (): void => { settings.view = settings.view === 'nose' ? 'chase' : 'nose'; rig.setView(settings.view); save(); };
-  const respawnHome = (): void => { sim.respawn(frameSpawn(home)); snapPrev(); chunks.dirty = true; };
+  // v Přestřelce o návratu rozhoduje místnost (vlny), domů se nelétá
+  const respawnHome = (): void => { if (net.fight) return; sim.respawn(frameSpawn(home)); snapPrev(); chunks.dirty = true; };
   const teleport = (x: number, y: number, z: number, yaw?: number): void => {
     sim.respawn({ x, y, z, yaw: yaw ?? sim.ship.heading });
     snapPrev(); chunks.dirty = true;
@@ -266,6 +268,7 @@ async function boot(): Promise<void> {
       if (!code) { konsole.say(t('net.badCode')); return; }
       setRoomParam(code);
     },
+    fight: () => net.startFight(),
     setBridge: (url) => {
       if (url !== null) { settings.bridgeUrl = url; save(); chat.connect(url); }
       return chat.active ? t('chat.status', settings.bridgeUrl, chat.status) : t('chat.none');
@@ -350,7 +353,25 @@ async function boot(): Promise<void> {
       if (!own) audio.play('dw_impact_crystal', 0.35);
     },
     marked: (id, name, x, y, z) => placeMark(id, name, x, y, z),
+    fightSpawn: (team, slot) => {
+      // týmy proti sobě na opačných stranách domovského ostrova, v řadě po 15 m
+      const sp = frameSpawn(home, home.x + (team === 1 ? -1000 : 1000), home.z);
+      const side = (slot % 2 ? 1 : -1) * Math.ceil(slot / 2) * 15;
+      teleport(sp.x, sp.y, sp.z + side, sp.yaw);
+      sim.ship.iframes = NET.PROTECT_MS / 1000;
+    },
+    feed: (k, pos) => {
+      fightHud.feed(k);
+      if (pos) { effects.fireBurst(pos.x, pos.y, pos.z); audio.play('dw_impact_crash', hearGain(pos.x, pos.y, pos.z, 400)); }
+      if (k.mine) sim.award(`KILL! ${k.victim}`, KILL_POINTS, 10);
+    },
+    hitConfirmed: () => { hitT = 0.12; audio.play('dw_impact_crash', 0.25, 0.2); },
+    fightOver: (score, rows) => fightHud.over(score, rows),
   });
+  const fightHud = new FightHud(hudRoot, net);
+  /** tlačítko a d-pad →: bez zápasu ho založí, při zápasu ukáže tabulku */
+  const fightButton = (): void => { if (net.fight) fightHud.toggleBoard(); else net.startFight(); };
+  document.getElementById('b-fight')!.classList.toggle('hidden', !net.configured);
 
   // Značky (M3): jedna na hráče, svítí MARK_TTL_MS; ukazuje jméno a vzdálenost
   interface Mark { x: number; y: number; z: number; name: string; until: number; el: HTMLElement }
@@ -485,7 +506,8 @@ async function boot(): Promise<void> {
       saysEl.classList.add('hidden');
       return;
     }
-    if (code === 'KeyG') markAim();
+    if (code === 'Tab') fightHud.toggleBoard();
+    else if (code === 'KeyG') markAim();
     else if (code === 'KeyH') toggleSays();
     else if (code === 'KeyV') toggleView();
     else if (code === 'KeyM') toggleMode();
@@ -505,13 +527,13 @@ async function boot(): Promise<void> {
   gamepad.onPress = (b) => {
     net.wake();
     if (b === 8) map.toggle(); else if (b === 9) panel.toggle(); else if (b === 12) cycleWeapon();
-    else if (b === 13) markAim(); else if (b === 3) net.say(0);
+    else if (b === 13) markAim(); else if (b === 3) net.say(0); else if (b === 15) fightButton();
   };
   input.devices.push(gamepad);
   const touch = isTouch ? new TouchInput(hudRoot, input, () => cycleWeapon()) : null;
   if (touch) input.devices.push(touch);
   for (const [id, fn] of [['b-console', openConsole], ['b-mode', toggleMode], ['b-weapon', cycleWeapon], ['b-map', () => map.toggle()],
-    ['b-settings', openPanel], ['b-respawn', respawnHome], ['b-invite', openInvite], ['b-says', toggleSays]] as const) {
+    ['b-settings', openPanel], ['b-respawn', respawnHome], ['b-invite', openInvite], ['b-says', toggleSays], ['b-fight', fightButton]] as const) {
     document.getElementById(id)!.addEventListener('click', (e) => { e.stopPropagation(); fn(); });
   }
 
@@ -656,6 +678,7 @@ async function boot(): Promise<void> {
       }
       else if (e.type === 'crash') audio.play('dw_impact_crash', Math.min(1, 0.4 + e.damage / 40));
       else if (e.type === 'respawned') respawned = true;
+      else if (e.type === 'hurt') net.hurt(e.damage);
     }
     sim.events.length = 0;
     if (respawned) { snapPrev(); chunks.dirty = true; }
@@ -664,6 +687,8 @@ async function boot(): Promise<void> {
     for (const m of match.events) {
       if (m.type === 'ship') {
         const e = m.e;
+        // střely hráčů ze sítě jen pro oko: díry od nich přijdou logem úprav
+        if (e.type === 'impact' && match.ships.get(m.id)?.remote) { effects.fireBurst(e.x, e.y, e.z); continue; }
         if (e.type === 'explode') { explodeVoxels(e.x, e.y, e.z, e.r); audio.play('dw_impact_crash', hearGain(e.x, e.y, e.z, 400)); }
         else if (e.type === 'shot') { audio.play('dw_shot', 0.5 * hearGain(e.x, e.y, e.z, 300), 0.05); effects.muzzle(e.x, e.y, e.z); }
         else if (e.type === 'impact') boreTunnel(e.x, e.y, e.z, e.dx, e.dy, e.dz, e.r, e.len);
@@ -671,7 +696,9 @@ async function boot(): Promise<void> {
         else if (e.type === 'respawned') shipRespawned.add(m.id);
       } else if (m.type === 'hit') {
         effects.muzzle(m.x, m.y, m.z);
-        if (m.by === match.localId) { hitT = 0.12; audio.play('dw_impact_crash', 0.25, 0.2); }
+        // hráč ze sítě: zásah rozhodne místnost (potvrzení → hitConfirmed)
+        if (m.remote) { if (m.by === match.localId) net.hit(m.target, m.drill); }
+        else if (m.by === match.localId) { hitT = 0.12; audio.play('dw_impact_crash', 0.25, 0.2); }
       } else if (m.type === 'kill') {
         const by = match.ships.get(m.by), tg = match.ships.get(m.target);
         if (by && tg) konsole.say(t('bot.kill', by.name, tg.name));
@@ -700,6 +727,7 @@ async function boot(): Promise<void> {
     }
     creaturesView.update(creatures.list);
     net.frame();
+    fightHud.update();
     shipsView.update(alpha, rig.camera.globalPosition, toScreen, shipRespawned);
 
     qaxis(tmp, rAtt, 2);
