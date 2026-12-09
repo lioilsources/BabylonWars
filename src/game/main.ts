@@ -17,6 +17,7 @@ import { Creatures, SPECIES, SPECIES_NAMES, type Species } from '../sim/creature
 import { cameraAttitude, headingAngle, type ShipMode } from '../sim/flight';
 import { tangent, formatTime } from '../sim/race';
 import { WEAPON } from '../sim/weapons';
+import { CLASSES } from '../sim/classes';
 import { emptyInput } from '../sim/input';
 import { qaxis, qcopy, qslerp, quat, vec3, type Quat, type Vec3 } from '../sim/math';
 import { Sim } from '../sim/sim';
@@ -186,15 +187,23 @@ async function boot(): Promise<void> {
   const save = (): void => saveSettings(settings);
   const setMode = (m: ShipMode, announce = true): void => {
     settings.mode = m;
-    if (m !== sim.ship.mode) sim.setMode(m);
+    net.setRole(m);
     save();
+    // Přestřelka: role = režim lodi, za letu se nemění — platí od příštího návratu
+    const cls = CLASSES[m], role = t('fight.role', t(`fight.role.${m}`), cls.hull, cls.speed);
+    if (net.fightLive && !sim.dead) {
+      hud.flash(t('fight.next', t(`fight.role.${m}`)), '#ffffff');
+      konsole.say(role);
+      return;
+    }
+    if (m !== sim.ship.mode) sim.setMode(m);
     if (announce) {
       hud.flash(t(`mode.${m}`), '#ffffff');
-      konsole.say(t(`mode.${m}Help`));
+      konsole.say(net.fight ? role : t(`mode.${m}Help`));
     }
   };
   const MODES: ShipMode[] = ['sub', 'fighter', 'space'];
-  const toggleMode = (): void => setMode(MODES[(MODES.indexOf(sim.ship.mode) + 1) % MODES.length]);
+  const toggleMode = (): void => setMode(MODES[(MODES.indexOf(settings.mode) + 1) % MODES.length]);
   const cycleWeapon = (): void => {
     const w = sim.weapons.cycle();
     hud.flash(t(`weapon.${w}`), w === 'drill' ? '#ff9a3c' : '#ffffff');
@@ -353,12 +362,14 @@ async function boot(): Promise<void> {
       if (!own) audio.play('dw_impact_crystal', 0.35);
     },
     marked: (id, name, x, y, z) => placeMark(id, name, x, y, z),
-    fightSpawn: (team, slot) => {
+    fightSpawn: (team, slot, protect) => {
+      // zvolená role (režim lodi) platí od spawnu; trup podle ní dá respawn
+      if (sim.ship.mode !== settings.mode) sim.setMode(settings.mode);
       // týmy proti sobě na opačných stranách domovského ostrova, v řadě po 15 m
       const sp = frameSpawn(home, home.x + (team === 1 ? -1000 : 1000), home.z);
       const side = (slot % 2 ? 1 : -1) * Math.ceil(slot / 2) * 15;
       teleport(sp.x, sp.y, sp.z + side, sp.yaw);
-      sim.ship.iframes = NET.PROTECT_MS / 1000;
+      sim.ship.iframes = protect;
     },
     feed: (k, pos) => {
       fightHud.feed(k);
@@ -369,6 +380,7 @@ async function boot(): Promise<void> {
     fightOver: (score, rows) => fightHud.over(score, rows),
   });
   const fightHud = new FightHud(hudRoot, net);
+  net.setRole(settings.mode);
   /** tlačítko a d-pad →: bez zápasu ho založí, při zápasu ukáže tabulku */
   const fightButton = (): void => { if (net.fight) fightHud.toggleBoard(); else net.startFight(); };
   document.getElementById('b-fight')!.classList.toggle('hidden', !net.configured);

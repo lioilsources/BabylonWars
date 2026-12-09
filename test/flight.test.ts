@@ -6,6 +6,7 @@ import { Sim } from '../src/sim/sim';
 import { sweepSphere, newSweep } from '../src/voxel/sweep';
 import type { WorldQuery } from '../src/sim/world-query';
 import { TICK_DT } from '../src/sim/constants';
+import { BASE_HULL, CLASSES } from '../src/sim/classes';
 
 const fwd = vec3(), right = vec3(), up = vec3();
 const DT = TICK_DT;
@@ -173,5 +174,28 @@ describe('spawn', () => {
   it('spawn v terénu se vytáhne nad povrch', () => {
     const sim = new Sim(flatWorld(500), { x: 0, y: 480, z: 0, yaw: 0 }, 'sub', 'free');
     expect(sim.ship.pos.y).toBeGreaterThan(502);
+  });
+});
+
+describe('třídy lodí (role v týmovém zápase)', () => {
+  it('trup podle role, mimo zápas 100; respawn drží třídu', () => {
+    const sim = new Sim(flatWorld(), { x: 0, y: 500, z: 0, yaw: 0 }, 'sub', 'free');
+    expect(sim.ship.hp).toBe(BASE_HULL);
+    sim.setRole(true);
+    expect(sim.ship.maxHp).toBe(CLASSES.sub.hull);
+    expect(sim.ship.hp).toBe(BASE_HULL);                  // trup se nedoplní, jen srovná s maximem
+    sim.respawn({ x: 0, y: 500, z: 0, yaw: 0 });
+    expect(sim.ship.hp).toBe(CLASSES.sub.hull);
+    sim.setMode('fighter');
+    expect(sim.ship.hp).toBe(CLASSES.fighter.hull);
+    sim.setRole(false);
+    expect(sim.ship.maxHp).toBe(BASE_HULL);
+  });
+  it('ženista (6DoF) letí nejvýš rychlostí třídy a neboostuje', () => {
+    const sim = new Sim(flatWorld(), { x: 0, y: 500, z: 0, yaw: 0 }, 'space', 'free');
+    sim.setRole(true);
+    run(sim, 300, (i, t) => { i.thrust = 1; i.buttons = t === 0 ? BTN.PLACE : 0; });
+    expect(sim.ship.boostTime).toBe(0);
+    expect(Math.hypot(sim.ship.vel.x, sim.ship.vel.y, sim.ship.vel.z)).toBeCloseTo(CLASSES.space.speed, 1);
   });
 });

@@ -128,8 +128,20 @@ Plán: [`Prompts/01-PLAN-multiplayer.md`](../Prompts/01-PLAN-multiplayer.md). Ta
   na konci sama s výsledkem.
 - Stav zápasu žije jen v paměti objektu. Při hře objekt nespí; kdyby se
   konec ztratil (výpadek), klient zápas ukončí sám 5 s po jeho čase.
-- Výběr role (trup a rychlost podle lodi, `src/sim/classes.ts`) přijde ve
-  druhé části M4.
+- **Role = režim lodi** (`src/sim/classes.ts`, jediný zdroj; místnost z něj
+  bere trup). Platí jen v zápase, mimo něj mají všechny lodě trup 100.
+
+  | | Stavitel (ponorka) | Ženista (6DoF) | Běžec (stíhačka) |
+  |---|---|---|---|
+  | Trup | 160 | 100 | 70 |
+  | Rychlost | 20, vis | 30, úkrok 22, vis, bez boostu | 15–40, boost 60 |
+
+  Volí se klávesou `M` (tlačítko režimu): během odpočtu a když jsi sestřelený
+  hned, za letu jen jako „Po návratu: …“ — platí od příštího spawnu. Klient
+  pošle místnosti `{t:'role', m}` (index režimu) a místnost dá při návratu do
+  hry trup zvolené role, takže trup nejde změnit za letu.
+- **Ochrana po spawnu** se na klientu počítá od času vlny (hodiny místnosti),
+  ne od chvíle, kdy si jí klient všiml — trvá stejně dlouho jako v místnosti.
 
 ## První nasazení (ruční kroky v účtu)
 

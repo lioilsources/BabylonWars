@@ -10,6 +10,7 @@ import { decodeClient, decodeMobs, encodeMobs } from '../src/net/codec';
 import { Creatures, SPECIES_NAMES, type MobSample } from '../src/sim/creatures';
 import { HOME } from '../src/gen/islands';
 import { quat, vec3 } from '../src/sim/math';
+import { CLASSES } from '../src/sim/classes';
 
 const st = (x: number, y = 0, z = 0, vx = 0, vy = 0, vz = 0): NetState => {
   const s = newNetState();
@@ -432,6 +433,7 @@ describe('M4: Přestřelka (životy a zásahy v místnosti)', () => {
 
   it('zápas: týmy střídavě, zásahy ubírají životy, sestřel do skóre, návrat ve vlně', () => {
     const { net, a, b } = setup(21);
+    b.role(2);                                            // ženista (6DoF): trup 100
     a.fight();
     net.run(500, (now) => { a.update(near(0, now)); b.update(near(1, now)); });
     const f = of(b, 'fight')[0].fight!;
@@ -447,7 +449,7 @@ describe('M4: Přestřelka (životy a zásahy v místnosti)', () => {
       if (shots < 13 && now - last >= 160) { last = now; shots++; a.hit(b.id, false); }
     });
     const hps = of(b, 'hp').map((e) => e.hp);
-    expect(hps.slice(0, 3)).toEqual([92, 84, 76]);
+    expect(hps.slice(0, 3)).toEqual([92, 84, 76]);           // ženista: 100 − 8 …
     const kill = of(a, 'kill')[0];
     expect(kill).toMatchObject({ id: b.id, by: a.id, score: [1, 0] });
     // vlna: násobek WAVE_MS od začátku, nejdřív WAVE_MIN_MS po sestřelu
@@ -457,11 +459,12 @@ describe('M4: Přestřelka (životy a zásahy v místnosti)', () => {
     a.hit(b.id, false); b.hit(a.id, false);
     net.run(300, () => {});
     expect(of(b, 'hp').length).toBe(before);
-    // po návratu (a ochraně) jde zase zasáhnout, s plným trupem
+    // po návratu (a ochraně) jde zase zasáhnout, s plným trupem nově zvolené role
+    b.role(0);                                            // stavitel (ponorka)
     net.run(kill.back + NET.PROTECT_MS + 200 - net.now, (now) => { a.update(near(0, now)); b.update(near(1, now)); });
     a.hit(b.id, true);
     net.run(300, (now) => { a.update(near(0, now)); b.update(near(1, now)); });
-    expect(of(b, 'hp').at(-1)).toMatchObject({ id: b.id, hp: NET.HP - NET.DRILL_DAMAGE, by: a.id });
+    expect(of(b, 'hp').at(-1)).toMatchObject({ id: b.id, hp: CLASSES.sub.hull - NET.DRILL_DAMAGE, by: a.id });
   });
 
   it('místnost zahodí podezřelé zásahy: vlastní tým, dostřel, výkrut, kadence', () => {
