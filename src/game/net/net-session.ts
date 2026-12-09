@@ -2,7 +2,7 @@
 // v Matchi jako vzdálené lodě; jejich pozici a natočení nastavuje frame()
 // z interpolace (RoomClient.sample). Spadlé spojení se znovu připojí
 // a dožene log úprav světa.
-import { FLAG_BOOST, FLAG_DEAD, FLAG_DRILL, FLAG_FIRE, FLAG_IFRAME, MODES, newNetState } from '../../net/codec';
+import { FLAG_BOOST, FLAG_DEAD, FLAG_DRILL, FLAG_FIRE, FLAG_IFRAME, hullOf, MODES, newNetState } from '../../net/codec';
 import type { EditOp } from '../../net/edits';
 import { NET, parseRoomCode, roomCode, type FightInfo, type FighterInfo, type RaceStart } from '../../net/protocol';
 import { formatTime } from '../../sim/race';
@@ -10,6 +10,7 @@ import type { MobSample } from '../../sim/creatures';
 import { RoomClient } from '../../net/room-client';
 import type { Match, Team } from '../../sim/match';
 import { quat, vec3 } from '../../sim/math';
+import type { ShipMode } from '../../sim/flight';
 
 export type NetStatus = 'off' | 'connecting' | 'online' | 'retry' | 'failed' | 'idle';
 
@@ -33,7 +34,7 @@ export interface NetHost {
   said(name: string, k: number, own: boolean): void;
   marked(id: number, name: string, x: number, y: number, z: number): void;
   /** Přestřelka: návrat do hry u týmového spawnu (slot = pořadí v týmu) */
-  fightSpawn(team: 1 | 2, slot: number): void;
+  fightSpawn(team: 1 | 2, slot: number, protect: number): void;
   /** sestřel do přehledu; pos = kde vybuchla cizí loď (jen efekt) */
   feed(k: FeedLine, pos: { x: number; y: number; z: number } | null): void;
   /** místnost potvrdila můj zásah */
@@ -74,6 +75,9 @@ export class NetSession {
   /** Přestřelka (null = žádná neběží) */
   fight: FightState | null = null;
   private fightGo = false;
+  /** zvolená role pro příští návrat do hry (index do MODES) a komu už odešla */
+  private role = 1;
+  private roleSent: { c: RoomClient | null; m: number } = { c: null, m: -1 };
 
   constructor(private url: string, private name: string, private host: NetHost) {}
 
@@ -203,6 +207,15 @@ export class NetSession {
       .sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
   }
 
+  /** Volba role (režim lodi); místnost ji použije při dalším návratu do hry */
+  setRole(mode: ShipMode): void { this.role = Math.max(0, MODES.indexOf(mode)); }
+
+  /** Zápas běží (po odpočtu, před koncem): role se mění až po sestřelu */
+  get fightLive(): boolean {
+    const f = this.fight, c = this.client;
+    return !!f && !!c && c.roomNow >= f.at && c.roomNow < f.end;
+  }
+
   private setFight(info: FightInfo | null): void {
     if (!info) { this.clearFight(); return; }
     const c = this.client!;
@@ -211,6 +224,7 @@ export class NetSession {
     const m = this.host.match;
     m.pvp = true;
     m.local.roomHp = true;
+    m.local.setRole(true);
     for (const p of info.players) {
       if (p.id === c.id) m.localShip.team = p.team;
       else { const sid = this.shipOf.get(p.id); const sh = sid !== undefined ? m.ships.get(sid) : undefined; if (sh) sh.team = p.team; }
@@ -228,6 +242,7 @@ export class NetSession {
     const m = this.host.match;
     m.pvp = false;
     m.local.roomHp = false;
+    m.local.setRole(false);
     // mrtvý bez vlny: obyčejný respawn za chvíli
     if (m.local.dead) m.local.respawnTimer = 1;
     for (const sh of m.ships.values()) if (sh.remote || sh.id === m.localId) sh.team = 1;
@@ -245,10 +260,12 @@ export class NetSession {
     if (!this.fightGo && now >= f.at) { this.fightGo = true; this.host.say('fightGo'); }
     const me = f.players.get(c.id);
     if (!me || !me.back || now < me.back) return;
+    // ochrana běží od vlny (jako v místnosti), ne od chvíle, kdy si jí klient všiml
+    const protect = Math.max(0, me.back + NET.PROTECT_MS - now) / 1000;
     me.back = 0;
-    me.hp = NET.HP;
+    me.hp = hullOf(this.role);
     const mates = [...f.players.values()].filter((p) => p.team === me.team).map((p) => p.id).sort((a, b) => a - b);
-    this.host.fightSpawn(me.team, Math.max(0, mates.indexOf(c.id)));
+    this.host.fightSpawn(me.team, Math.max(0, mates.indexOf(c.id)), protect);
   }
 
   private closed(code = 0): void {
@@ -339,6 +356,7 @@ export class NetSession {
       }
     }
     c.events.length = 0;
+    if ((this.roleSent.c !== c || this.roleSent.m !== this.role) && c.role(this.role)) this.roleSent = { c, m: this.role };
     this.fightStep(c);
     if (c.incoming.length) this.host.applyEdits(c.incoming.splice(0, EDITS_PER_FRAME));
     if (this.race && !this.race.started && c.roomNow >= this.race.at) {

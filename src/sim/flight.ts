@@ -7,6 +7,7 @@
 // sklon kladný = nos nahoru; náklon kladný = pravé křídlo dolů.
 
 import { C } from './constants';
+import { BASE_HULL, CLASSES } from './classes';
 import { BTN, type InputFrame } from './input';
 import {
   type Quat, type Vec3, UNIT_Y, clamp, qaxis, qconj, qcopy, qfromAxisAngle, qfromBodyRates,
@@ -38,6 +39,10 @@ export interface ShipState {
   /** virtuální knipl řízení `stick` (−1…1, kladné Y = nos nahoru) */
   stickX: number; stickY: number;
   hp: number;
+  /** plný trup (podle třídy v týmovém zápase, jinak BASE_HULL) */
+  maxHp: number;
+  /** týmový zápas: platí třída lodi (classes.ts) */
+  role: boolean;
   boostMeter: number;               // 0…100 (tricks.lua)
   boostTime: number;
   iframes: number;
@@ -49,12 +54,13 @@ export interface ShipState {
   thr: number;
 }
 
-export function createShip(pos: Vec3, heading = 0, mode: ShipMode = 'fighter'): ShipState {
+export function createShip(pos: Vec3, heading = 0, mode: ShipMode = 'fighter', role = false): ShipState {
+  const hull = role ? CLASSES[mode].hull : BASE_HULL;
   const s: ShipState = {
     pos: vec3(pos.x, pos.y, pos.z), vel: vec3(), att: quat(), speed: mode === 'sub' ? 0 : 15, aim: vec3(),
     mode, control: 'free',
     heading, pitch: 0, roll: 0, lookH: heading, lookV: 0, stickX: 0, stickY: 0,
-    hp: 100, boostMeter: 50, boostTime: 0, iframes: 0, crashCooldown: 0, trick: null,
+    hp: hull, maxHp: hull, role, boostMeter: 50, boostTime: 0, iframes: 0, crashCooldown: 0, trick: null,
     rollAccum: 0, pitchAccum: 0, calmTime: 0, thr: 0,
   };
   attFromEuler(s.att, heading, 0, 0);
@@ -289,7 +295,7 @@ export function stepSpace(s: ShipState, inp: InputFrame, dt: number): SteerOut {
 
   const thr = clamp(inp.thrust, -1, 1);
   s.thr = thr;
-  let surge = thr * SPACE.SURGE;
+  let surge = thr * (s.role ? CLASSES.space.speed : SPACE.SURGE);
   if (s.boostTime > 0) { s.boostTime -= dt; surge = BOOST_SPEED; }
   qaxis(tFwd, s.att, 2); qaxis(tRight, s.att, 0); qaxis(tUp, s.att, 1);
   const sway = clamp(inp.strafe, -1, 1) * SPACE.SWAY, heave = clamp(inp.vertical, -1, 1) * SPACE.HEAVE;

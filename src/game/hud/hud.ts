@@ -120,7 +120,7 @@ export class Hud {
     const vs = Math.abs(vy) > 1 ? `VS ${vy >= 0 ? '+' : '-'}${Math.abs(Math.round(vy))}` : 'VS  0';
     this.set(this.speed, `${sub ? 'SUB   ' : ''}SPD ${Math.round(s.speed)}   ALT ${Math.floor(s.pos.y)}   ${vs}`);
 
-    const hp = Math.max(0, Math.ceil(s.hp / 5));
+    const hp = Math.max(0, Math.ceil((s.hp / s.maxHp) * 20));
     for (let i = 0; i < 20; i++) this.hull[i].classList.toggle('on', i < hp);
     const bm = Math.round(s.boostMeter / 10);
     for (let i = 0; i < 10; i++) this.boost[i].classList.toggle('on', i < bm);

@@ -229,6 +229,8 @@ export class RoomClient {
   fight(): void { if (this.joined) this.out({ t: 'fight' }); }
   hit(id: number, drill: boolean): void { if (this.joined) this.out({ t: 'hit', id, w: drill ? 1 : 0 }); }
   hurt(d: number): void { if (this.joined) this.out({ t: 'hurt', d: Math.round(d) }); }
+  /** vrací false, když nejde poslat (nepřipojeno) — pošle se znovu */
+  role(m: number): boolean { if (!this.joined) return false; this.out({ t: 'role', m }); return true; }
 
   /** Založ společný závod (start za RACE_DELAY všem v místnosti) */
   race(start: RaceStart): void { this.out({ t: 'race', ...start }); }
