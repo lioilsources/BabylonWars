@@ -456,8 +456,8 @@ vyřazení nečinných, znovupřipojení, kontrola verze.
 **Stav:** první část hotová (objekt `Lobby`, „Hrát spolu“ s rezervací místa,
 živá čísla a seznam her, pozvánka s QR a sdílením, kontrola verze přes lobby;
 `docs/multiplayer.md`). Identita s HMAC tokenem se odkládá do M5, kde ji
-poprvé potřebují výsledky v D1. Zbývá: rychlé povely a značky, vyřazení
-nečinných.
+poprvé potřebují výsledky v D1. Druhá část (rychlé povely, značky, vyřazení
+nečinných a šetření zpráv stojícího klienta) hotová taky.
 
 ### M4 — Souboj (M)
 Životy v místnosti, zásahy hlášené střelcem s kontrolou, týmy a barvy, vlny

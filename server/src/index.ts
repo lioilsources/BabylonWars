@@ -85,11 +85,14 @@ export class Room extends DurableObject<Env> {
     this.core.message(a.id, message);
     // jméno a přihlášení musí přežít hibernaci
     const now = this.core.attachment(a.id);
-    if (now && now.hello !== wasHello) { ws.serializeAttachment(now); await this.report(); }
+    if (now && now.hello !== wasHello) ws.serializeAttachment(now);
+    // změna počtu hráčů (příchod, vyřazení nečinného) → lobby
+    await this.report();
   }
 
-  /** Alarm: hlášení lobby, dokud je v místnosti někdo */
+  /** Alarm: hlášení lobby a vyřazení nečinných, dokud je v místnosti někdo */
   async alarm(): Promise<void> {
+    this.core.sweep(); // nečinní s hrou na pozadí nic neposílají
     this.reported = -1;
     await this.report();
   }
