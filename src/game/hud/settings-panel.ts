@@ -3,7 +3,7 @@
 import { t, type I18nKey } from '../i18n';
 import { TUNING, type Settings } from '../settings';
 
-type Opt = { key: keyof Settings; label: I18nKey } & (
+type Opt = { key: keyof Settings; label: I18nKey; /** jen když zařízení má gyroskop */ gyro?: true } & (
   | { kind: 'select'; options: { v: string | number; label: I18nKey | string }[] }
   | { kind: 'range'; min: number; max: number; step: number; fmt?: (v: number) => string }
   | { kind: 'check' }
@@ -21,6 +21,8 @@ const ROWS: Opt[] = [
   { key: 'mouseSens', label: 'set.mouseSens', kind: 'range', min: 0.0006, max: 0.006, step: 0.0002 },
   { key: 'padSens', label: 'set.padSens', kind: 'range', min: 0.4, max: 2.5, step: 0.1 },
   { key: 'invertY', label: 'set.invertY', kind: 'check' },
+  { key: 'gyroAim', label: 'set.gyroAim', kind: 'check', gyro: true },
+  { key: 'gyroSens', label: 'set.gyroSens', kind: 'range', min: 0.5, max: 4, step: 0.25, gyro: true },
   { key: 'music', label: 'set.music', kind: 'check' },
   { key: 'musicVolume', label: 'set.musicVolume', kind: 'range', min: 0, max: 1, step: 0.05 },
   { key: 'sfxVolume', label: 'set.sfxVolume', kind: 'range', min: 0, max: 1, step: 0.05 },
@@ -39,6 +41,9 @@ const ABOUT_LINKS = {
 export class SettingsPanel {
   readonly el: HTMLElement;
   private body: HTMLElement;
+
+  /** zobrazit řádky gyra (plán 03): nastaví main.ts podle GyroInput.supported */
+  gyro = false;
 
   constructor(root: HTMLElement, private s: Settings, private onChange: (key: keyof Settings) => void) {
     this.el = document.createElement('div');
@@ -76,6 +81,7 @@ export class SettingsPanel {
     b.append(h);
     const rec = this.s as unknown as Record<string, string | number | boolean>;
     for (const r of ROWS) {
+      if (r.gyro && !this.gyro) continue;
       const row = document.createElement('label');
       row.className = 'row';
       const name = document.createElement('span');
@@ -119,7 +125,7 @@ export class SettingsPanel {
     }
     const help = document.createElement('p');
     help.className = 'keys';
-    help.textContent = `${t('help.keys')}\n${t('help.keys2')}\n\n${t('help.pad')}\n${t('help.pad2')}`;
+    help.textContent = `${t('help.keys')}\n${t('help.keys2')}\n\n${t('help.pad')}\n${t('help.pad2')}${this.gyro ? `\n${t('help.gyro')}` : ''}`;
     // autoři a licence (CC BY-SA vyžaduje uvedení i v obchodních buildech)
     const about = document.createElement('details');
     about.className = 'about';

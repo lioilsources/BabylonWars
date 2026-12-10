@@ -83,6 +83,9 @@ const en = {
   'help.pad': 'Controller: left stick move · right stick look · L1 / L2 up / down · R1 + right stick roll · R2 fire · A / L3 boost · Y weapon · X headlight · R3 view',
   'help.pad2': 'D-pad ↑ mode · ↓ marker · ← quick chat · → skirmish · ⋯ map · ≡ settings · B back',
   'set.padSens': 'Stick sensitivity', 'cmd.gp': '/gp — controller diagnostics (axes and buttons live)',
+  'set.gyroAim': 'Gyro aiming (controller)', 'set.gyroSens': 'Gyro sensitivity',
+  'gyro.tap': 'Tap the screen to allow the gyroscope.', 'gyro.denied': 'Gyroscope not available or not allowed.',
+  'help.gyro': 'Gyro: tilt the phone to aim (like taking a photo) · hold R3 = gyro pauses, re-centre your hands',
 };
 
 type Key = keyof typeof en;
@@ -168,6 +171,9 @@ const cs: Record<Key, string> = {
   'help.pad': 'Ovladač: levá páčka pohyb · pravá páčka pohled · L1 / L2 nahoru / dolů · R1 + pravá páčka výkrut · R2 střelba · A / L3 boost · Y zbraň · X světlomet · R3 pohled',
   'help.pad2': 'D-pad ↑ režim · ↓ značka · ← povely · → přestřelka · ⋯ mapa · ≡ nastavení · B zpět',
   'set.padSens': 'Citlivost páčky', 'cmd.gp': '/gp — diagnostika ovladače (osy a tlačítka živě)',
+  'set.gyroAim': 'Míření gyroskopem (ovladač)', 'set.gyroSens': 'Citlivost gyra',
+  'gyro.tap': 'Ťukni na obraz a povol gyroskop.', 'gyro.denied': 'Gyroskop není dostupný nebo není povolený.',
+  'help.gyro': 'Gyro: natočením telefonu míříš (jako když fotíš) · držet R3 = gyro stojí, srovnej ruce',
 };
 
 const DICT: Record<Lang, Record<Key, string>> = { en, cs };

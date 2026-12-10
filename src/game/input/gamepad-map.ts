@@ -36,6 +36,16 @@ export const PAD_TAPS: Readonly<Partial<Record<number, PadAction>>> = {
   [PAD.RIGHT]: 'fight',
 };
 
+/** Držení zastaví gyro (plán 03, §3); krátký stisk dál přepíná pohled */
+export const PAD_GYRO_HOLD = PAD.R3;
+/** ms: kratší stisk PAD_GYRO_HOLD je ťuknutí, delší držení */
+export const PAD_HOLD_MS = 400;
+
+/** Přepnout pohled už na hranu stisku? (při zapnutém gyru až při puštění) */
+export const viewOnPress = (gyroOn: boolean): boolean => !gyroOn;
+/** Přepnout pohled při puštění PAD_GYRO_HOLD po `heldMs`? */
+export const viewOnRelease = (gyroOn: boolean, heldMs: number): boolean => gyroOn && heldMs < PAD_HOLD_MS;
+
 /** Tlačítka, která se drží (osy a stavy); A je výjimka: boost i potvrzení */
 export const PAD_HELD: readonly number[] = [PAD.L1, PAD.L2, PAD.R1, PAD.R2, PAD.A, PAD.L3];
 
@@ -121,6 +131,13 @@ export function padEdges(prev: number, p: PadState, out: number[]): number {
   const e = now & ~prev;
   if (e) for (let i = 0; i < 31; i++) if (e & (1 << i)) out.push(i);
   return now;
+}
+
+/** Hrany puštění proti minulé masce do `out` (indexy) */
+export function padReleases(prev: number, now: number, out: number[]): void {
+  out.length = 0;
+  const e = prev & ~now;
+  if (e) for (let i = 0; i < 31; i++) if (e & (1 << i)) out.push(i);
 }
 
 /** Děje se na ovladači něco? (přepnutí „poslední zařízení“, probuzení) */

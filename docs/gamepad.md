@@ -57,10 +57,47 @@ Triky v řízení `classic`: 2× švih levé páčky do strany výkrut, držet L
 - Displej nezhasíná: aplikace iOS `isIdleTimerDisabled` (SceneDelegate),
   Android `FLAG_KEEP_SCREEN_ON` (MainActivity), web a PWA Screen Wake Lock.
 
+## Míření gyroskopem
+
+Plán: `Prompts/03-PLAN-gyro.md`. Nastavení → „Míření gyroskopem (ovladač)“,
+výchozí stav vypnuto. Natočení telefonu se přičítá k pravé páčce stejnou
+cestou jako myš (`InputManager.addAim`): páčkou velké otočky, telefonem
+domíření. Simulace ani síť o gyru nevědí.
+
+- **Kurz:** otočení telefonu kolem svislice (podle gravitace), ať ho držíš
+  nastojato, zakloněný, nebo leží naplocho. Otočení „volantem“ při držení
+  nastojato nedělá nic.
+- **Sklon:** jako fotoaparát. Zadní strana telefonu výš (horní hrana k sobě)
+  = míření nahoru. „Obrátit osu Y“ na gyro neplatí.
+- **Citlivost:** výchozí 2 (30° telefonu = 60° míření), posuvník 0,5–4.
+  Pomalé pohyby pod `TUNING.gyroTighten` (2°/s) se úměrně tlumí (třes, šum).
+- **Aktivní,** jen když se hraje ovladačem a není otevřený panel ani úvodní
+  obrazovka. Dotyk na displej gyro vypne, další vstup z ovladače ho zapne.
+- **R3:** držení gyro zastaví (srovnej ruce, zaměřovač stojí), krátké ťuknutí
+  (do 400 ms) přepne pohled až při puštění. S vypnutým gyrem přepíná R3 hned.
+- **Souhlas:** iOS Safari se ptá při zapnutí v nastavení; po novém načtení
+  stránky ho chce znovu z dotyku (hláška „Ťukni na obraz…“). Aplikace iOS
+  souhlas uděluje sama (Capacitor), Android se neptá.
+- Mapování R3 je v `gamepad-map.ts` (`PAD_GYRO_HOLD`, `PAD_HOLD_MS`),
+  matematika v `gyro-aim.ts`, DOM v `gyro.ts`.
+
+Pasti:
+
+- **Jen https:** přes `npm run dev` na LAN senzory nechodí. Na desktopu jde
+  zkoušet v Chrome DevTools → Sensors → Orientation.
+- **Řízení `stick`:** delta vychyluje virtuální knipl, telefon se chová jako
+  knipl a plná výchylka je při citlivosti 2 kolem 13°. Když se to nedá hrát,
+  vypnout gyro pro `stick` mimo ponorku jednou podmínkou v `gyro.live`.
+- **Zpoždění:** `deviceorientation` je vyhlazená fúze senzorů. Kdyby míření
+  plavalo, náhradní zdroj je `devicemotion.rotationRate` (samostatné
+  rozhodnutí).
+
 ## Diagnostika `/gp`
 
 Příkaz `/gp` zapne a vypne živý výpis uprostřed obrazovky: id ovladače,
-`mapping`, obě páčky, spouště L2/R2 a indexy stisknutých tlačítek. Ve výpisu
+`mapping`, obě páčky, spouště L2/R2 a indexy stisknutých tlačítek. Poslední
+řádek je gyro: stav (`off`, `—` bez souhlasu, `needsTap`, `idle`, `hold`
+při držení R3, `live`), úhlová rychlost a počet událostí za sekundu. Ve výpisu
 výkonu (nastavení → Výkon) je zkrácené id ovladače.
 
 Kontrola na novém ovladači nebo systému:
@@ -102,3 +139,9 @@ Kontrola na novém ovladači nebo systému:
 | Datum | Zařízení, systém | Kde | id ovladače | mapping | Poznámka |
 |---|---|---|---|---|---|
 | — | — | — | — | — | čeká na akceptaci hraním |
+
+Gyro (plán 03, §6):
+
+| Datum | Zařízení, systém | Kde | Hz ve `/gp` | Souhlas | Řízení `stick` / `classic` | Poznámka |
+|---|---|---|---|---|---|---|
+| — | — | — | — | — | — | čeká na akceptaci hraním |

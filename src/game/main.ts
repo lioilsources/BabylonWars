@@ -46,7 +46,8 @@ import { SettingsPanel } from './hud/settings-panel';
 import { setLang, t, type I18nKey } from './i18n';
 import { Impostors } from './impostors';
 import { GamepadInput } from './input/gamepad';
-import { PAD, PAD_TAPS } from './input/gamepad-map';
+import { PAD, PAD_GYRO_HOLD, PAD_TAPS, viewOnPress, viewOnRelease } from './input/gamepad-map';
+import { GyroInput } from './input/gyro';
 import { InputManager } from './input/input-manager';
 import { KeyboardMouse } from './input/keyboard-mouse';
 import { TouchInput } from './input/touch';
@@ -181,6 +182,9 @@ async function boot(): Promise<void> {
   const map = new WorldMap(hudRoot, seed);
   const input = new InputManager();
   const gamepad = new GamepadInput(settings);
+  // míření gyroskopem (plán 03): jen při hře ovladačem
+  const gyro = new GyroInput(input, settings);
+  const gyroOn = (): boolean => settings.gyroAim && gyro.granted;
   // 6DoF nemá „nahoru“: kamera vždy s plným náklonem lodi
   const tilt = (): number => (sim.ship.mode === 'sub' ? settings.subTilt : sim.ship.mode === 'space' ? 1 : settings.horizonTilt);
 
@@ -220,11 +224,22 @@ async function boot(): Promise<void> {
       case 'music': audio.setMusic(settings.music); break;
       case 'musicVolume': case 'sfxVolume': audio.setVolumes(settings.musicVolume, settings.sfxVolume); break;
       case 'stats': statsEl.textContent = ''; break;
+      case 'gyroAim': if (settings.gyroAim) enableGyro(true); else gyro.disable(); break;
       default: break;
     }
     save();
   };
   const panel = new SettingsPanel(hudRoot, settings, onChange);
+  panel.gyro = gyro.supported;
+  // iOS chce souhlas z gesta: volá se z přepínače, startu nebo ťuknutí
+  let gyroTold = false;
+  function enableGyro(announce: boolean): void {
+    void gyro.enable().then((ok) => {
+      if (ok) { if (announce) konsole.say(t('help.gyro')); return; }
+      if (gyro.needsTap && !gyroTold) { gyroTold = true; konsole.say(t('gyro.tap')); }
+      else if (!gyro.needsTap || announce) konsole.say(t('gyro.denied'));
+    });
+  }
   const toggleSetting = (key: 'music' | 'headlight' | 'radar', on?: boolean): boolean => {
     settings[key] = on ?? !settings[key];
     onChange(key);
@@ -468,6 +483,7 @@ async function boot(): Promise<void> {
   const onGesture = (e: Event): void => { if (!lobbyEl.contains(e.target as Node)) hideStart(); };
   const hideStart = (): void => {
     start.classList.add('hidden');
+    if (settings.gyroAim && !gyro.granted) enableGyro(false);
     void keepAwake();
     clearTimeout(lobbyTimer);
     for (const ev of ['pointerdown', 'keydown'] as const) removeEventListener(ev, onGesture);
@@ -568,7 +584,7 @@ async function boot(): Promise<void> {
     }
     if (a === 'weapon') cycleWeapon();
     else if (a === 'headlight') konsole.say(t(toggleSetting('headlight') ? 'headlight.on' : 'headlight.off'));
-    else if (a === 'view') toggleView();
+    else if (a === 'view') { if (viewOnPress(gyroOn())) toggleView(); }
     else if (a === 'mode') toggleMode();
     else if (a === 'mark') markAim();
     else if (a === 'says') openSays();
@@ -576,11 +592,22 @@ async function boot(): Promise<void> {
     else if (a === 'map') map.toggle();
     else if (a === 'settings') openPanel();
   };
+  // R3 při zapnutém gyru: držení gyro zastaví, ťuknutí přepne pohled až při puštění
+  gamepad.onRelease = (i, ms) => {
+    if (i !== PAD_GYRO_HOLD || !start.classList.contains('hidden') || gamepad.captured()) return;
+    if (viewOnRelease(gyroOn(), ms)) toggleView();
+  };
+  gyro.live = () => settings.gyroAim && gamepad.active && !gamepad.captured()
+    && start.classList.contains('hidden') && !gamepad.held(PAD_GYRO_HOLD);
+  addEventListener('pointerdown', () => { if (settings.gyroAim && gyro.needsTap) enableGyro(true); });
   let padHelped = false;
   gamepad.onBusy = () => {
     net.wake();
     if (!hudRoot.classList.contains('pad')) { hudRoot.classList.add('pad'); startText(); }
-    if (!padHelped && start.classList.contains('hidden')) { padHelped = true; konsole.say(`${t('help.pad')}\n${t('help.pad2')}`); }
+    if (!padHelped && start.classList.contains('hidden')) {
+      padHelped = true;
+      konsole.say(`${t('help.pad')}\n${t('help.pad2')}${settings.gyroAim ? `\n${t('help.gyro')}` : ''}`);
+    }
   };
   // dotyk nebo klávesa vrátí ovládání na obrazovku (klávesa ne hned po
   // ovladači: Android WebView může z tlačítek posílat i klávesy)
@@ -592,7 +619,7 @@ async function boot(): Promise<void> {
   };
   addEventListener('pointerdown', padOff, { capture: true });
   addEventListener('keydown', () => { if (performance.now() - gamepad.lastBusy > 500) padOff(); }, { capture: true });
-  input.devices.push(gamepad);
+  input.devices.push(gamepad, gyro);
   const touch = isTouch ? new TouchInput(hudRoot, input, () => cycleWeapon()) : null;
   if (touch) input.devices.push(touch);
   for (const [id, fn] of [['b-console', openConsole], ['b-mode', toggleMode], ['b-weapon', cycleWeapon], ['b-map', () => map.toggle()],
@@ -823,7 +850,7 @@ async function boot(): Promise<void> {
     project(tmp, noseEl);
     const bl = collectBlips();
     hud.update(sim, settings, bl, gamepad.active);
-    if (!gpEl.classList.contains('hidden')) gpEl.textContent = gamepad.debug();
+    if (!gpEl.classList.contains('hidden')) gpEl.textContent = `${gamepad.debug()}\n${gyro.debug(gamepad.held(PAD_GYRO_HOLD))}`;
     map.draw(s.pos.x, s.pos.z, headingAngle(s.att), bl);
     if (race && !race.finished) projectPoint(race.nextCheckpoint, hud.raceWp, true);
     else hud.raceWp.style.display = 'none';
