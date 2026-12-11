@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<!-- Rám pro screenshoty obchodů (plán 04 §5): telefon na šířku v obecném
+     herním ovladači, bez loga a tvaru konkrétní značky. scripts/store-shots.ts
+     sem dosadí obrázek, titulek a rozměr. -->
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  :root { --W: 2868px; --H: 1320px; --sw: 1700px; --sh: 782px; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: var(--W); height: var(--H); overflow: hidden; }
+  body {
+    font-family: -apple-system, "SF Pro Display", "Helvetica Neue", "Noto Sans", "Hiragino Sans", "PingFang SC", "Apple SD Gothic Neo", sans-serif;
+    background: radial-gradient(120% 90% at 50% 100%, #3b3f93 0%, #1d2150 55%, #0f1230 100%);
+    color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: calc(var(--sh) * 0.07);
+  }
+  h1 {
+    font-size: calc(var(--sh) * 0.105); font-weight: 800; letter-spacing: -0.01em; text-align: center;
+    line-height: 1.1; max-width: 92%; text-shadow: 0 4px 24px #0008;
+  }
+  h1 em { font-style: normal; color: #ffd75e; }
+  /* na výšku (TikTok, Shorts): větší titulek, ovladač uprostřed */
+  body.tall { gap: calc(var(--H) * 0.05); }
+  body.tall h1 { font-size: calc(var(--W) * 0.085); max-width: 88%; }
+  body.tall .sub { font-size: calc(var(--W) * 0.045); margin-top: 0; }
+  .sub { font-size: calc(var(--sh) * 0.05); font-weight: 600; color: #c9cdf6; margin-top: calc(var(--sh) * -0.04); }
+  /* ovladač: dva gripy spojené za telefonem */
+  .pad { position: relative; width: calc(var(--sw) + var(--sh) * 0.88); height: calc(var(--sh) * 1.16); }
+  .grip {
+    position: absolute; top: 0; width: calc(var(--sh) * 0.62); height: 100%;
+    background: linear-gradient(160deg, #3a3d46 0%, #23252b 60%, #191a1f 100%);
+    box-shadow: 0 calc(var(--sh) * 0.04) calc(var(--sh) * 0.1) #000a, inset 0 2px 0 #ffffff22;
+  }
+  .grip.l { left: 0; border-radius: calc(var(--sh) * 0.3) calc(var(--sh) * 0.06) calc(var(--sh) * 0.06) calc(var(--sh) * 0.45); }
+  .grip.r { right: 0; border-radius: calc(var(--sh) * 0.06) calc(var(--sh) * 0.3) calc(var(--sh) * 0.45) calc(var(--sh) * 0.06); }
+  .shoulder { position: absolute; top: calc(var(--sh) * -0.035); width: calc(var(--sh) * 0.36); height: calc(var(--sh) * 0.07);
+    background: #2c2e35; border-radius: calc(var(--sh) * 0.04) calc(var(--sh) * 0.04) 0 0; }
+  .grip.l .shoulder { left: calc(var(--sh) * 0.12); }
+  .grip.r .shoulder { right: calc(var(--sh) * 0.12); }
+  .stick { position: absolute; width: calc(var(--sh) * 0.24); height: calc(var(--sh) * 0.24); border-radius: 50%;
+    background: radial-gradient(circle at 40% 35%, #4a4d57, #16171b 70%); box-shadow: 0 0 0 calc(var(--sh) * 0.018) #111, inset 0 -6px 10px #0008; }
+  .grip.l .stick { left: calc(var(--sh) * 0.17); top: calc(var(--sh) * 0.14); }
+  .grip.r .stick { left: calc(var(--sh) * 0.13); top: calc(var(--sh) * 0.66); }
+  .dpad { position: absolute; left: calc(var(--sh) * 0.15); top: calc(var(--sh) * 0.62); width: calc(var(--sh) * 0.28); height: calc(var(--sh) * 0.28); }
+  .dpad::before, .dpad::after { content: ""; position: absolute; background: #121317; border-radius: calc(var(--sh) * 0.015); }
+  .dpad::before { left: 33%; top: 0; width: 34%; height: 100%; }
+  .dpad::after { top: 33%; left: 0; height: 34%; width: 100%; }
+  .abxy { position: absolute; left: calc(var(--sh) * 0.15); top: calc(var(--sh) * 0.1); width: calc(var(--sh) * 0.32); height: calc(var(--sh) * 0.32); }
+  .abxy i { position: absolute; width: 34%; height: 34%; border-radius: 50%; background: #121317; color: #8a8d99;
+    font: 700 calc(var(--sh) * 0.05)/1 sans-serif; display: flex; align-items: center; justify-content: center; font-style: normal; }
+  .abxy i:nth-child(1) { left: 33%; top: 0; }   .abxy i:nth-child(2) { right: 0; top: 33%; }
+  .abxy i:nth-child(3) { left: 33%; bottom: 0; } .abxy i:nth-child(4) { left: 0; top: 33%; }
+  /* telefon */
+  .phone { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    width: calc(var(--sw) + var(--sh) * 0.06); height: calc(var(--sh) * 1.06);
+    background: #050507; border-radius: calc(var(--sh) * 0.1); box-shadow: 0 0 0 calc(var(--sh) * 0.008) #3a3c44; }
+  .screen { position: absolute; left: calc(var(--sh) * 0.03); top: calc(var(--sh) * 0.03); width: var(--sw); height: var(--sh);
+    border-radius: calc(var(--sh) * 0.075); overflow: hidden; background: #000; }
+  .screen img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .screen.grid { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: calc(var(--sh) * 0.008); }
+  /* bez ovladače (dotyk): jen telefon */
+  body.bare .grip { display: none; }
+  body.gyro .pad { transform: rotate(-6deg); }
+</style>
+</head>
+<body class="{{CLASS}}">
+  <h1>{{CAPTION}}</h1>
+  <div class="sub">{{SUB}}</div>
+  <div class="pad">
+    <div class="grip l"><div class="shoulder"></div><div class="stick"></div><div class="dpad"></div></div>
+    <div class="grip r"><div class="shoulder"></div><div class="abxy"><i>Y</i><i>B</i><i>A</i><i>X</i></div><div class="stick"></div></div>
+    <div class="phone"><div class="screen {{GRID}}">{{IMAGES}}</div></div>
+  </div>
+</body>
+</html>

@@ -23,6 +23,7 @@ Odchylka od lang.md: komentáře v kódu česky (jako zdrojové repo DoggioWars,
 
 ## Obchody (F7)
 Capacitor `ios/`, `android/`; release na tag `v*`, postup a pasti v `docs/release.md`.
+Screenshoty a videa z hry (režim `?capture`): `docs/media.md`.
 
 ## Běh
 `npm run dev` (Vite, i na LAN pro telefon). Nástroje přes `tsx`, žádný bash.

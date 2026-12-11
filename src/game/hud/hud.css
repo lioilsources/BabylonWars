@@ -161,3 +161,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #2e3155; tou
 #hud.pad #start .pad-keys { display: block; }
 #says button.sel { border-color: #ffd75e; box-shadow: 0 0 0 2px #ffd75e88; }
 #gp { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); margin: 0; padding: 8px 12px; background: #000a; border-radius: 6px; font-size: 13px; white-space: pre; text-shadow: none; }
+
+/* režim natáčení (plán 04): bez ladicích a síťových prvků */
+#hud.capture #stats, #hud.capture #console-log, #hud.capture #gp, #hud.capture #update,
+#hud.capture #b-console, #hud.capture #b-invite { display: none !important; }
+#hud.capture-off { display: none !important; }
