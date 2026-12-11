@@ -9,6 +9,11 @@ on:
       - 'v*'
   workflow_dispatch:
 
+# Společná skupina: iOS a Android jinak současně zakládají release ke stejnému tagu (duplicitní release).
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 permissions:
   contents: write
 
@@ -89,6 +94,6 @@ jobs:
         with:
           appId: ${{ secrets.FIREBASE_ANDROID_APP_ID }}
           serviceCredentialsFileContent: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_KEY }}
-          groups: Alfa
+          groups: alfa
           releaseNotes: "DoggioWars ${{ github.ref_name }} (build ${{ github.run_number }})"
           file: android/app/build/outputs/apk/release/app-release.apk
