@@ -8,6 +8,11 @@ on:
       - 'v*'
   workflow_dispatch:
 
+# Společná skupina: iOS a Android jinak současně zakládají release ke stejnému tagu (duplicitní release).
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 permissions:
   contents: write
 
