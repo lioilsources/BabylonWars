@@ -3,7 +3,7 @@
 // tlačítek a ohlásí je; osy přičítá do InputFrame po ticích.
 import type { InputFrame } from '../../sim/input';
 import type { Settings } from '../settings';
-import { fillFromPad, padBusy, padEdges, type PadState } from './gamepad-map';
+import { fillFromPad, padBusy, padEdges, padReleases, type PadState } from './gamepad-map';
 import type { InputDevice } from './input-manager';
 
 const BUTTONS = 17;
@@ -18,6 +18,8 @@ export class GamepadInput implements InputDevice {
   lastBusy = -Infinity;
   /** hrana stisku (index standardního rozložení), i na úvodní obrazovce */
   onPress: (index: number) => void = () => {};
+  /** puštění tlačítka po `heldMs` (ťuknutí vs. držení, plán 03) */
+  onRelease: (index: number, heldMs: number) => void = () => {};
   /** ovladač se z klidu pohnul (probuzení, přepnutí HUDu) */
   onBusy: () => void = () => {};
   /** otevřený panel zachytil vstup: do letu nic */
@@ -28,6 +30,8 @@ export class GamepadInput implements InputDevice {
   private prev = 0;
   private wasBusy = false;
   private edges: number[] = [];
+  private releases: number[] = [];
+  private pressT = new Array<number>(BUTTONS).fill(0);
   private state: PadState & { axes: number[]; buttons: number[] } = { axes: [0, 0, 0, 0], buttons: new Array<number>(BUTTONS).fill(0) };
 
   constructor(private settings: Settings) {}
@@ -43,20 +47,26 @@ export class GamepadInput implements InputDevice {
     this.connected = !!pad;
     if (!pad) {
       // odpojení za letu: nic nesmí zůstat viset
-      s.axes.fill(0); s.buttons.fill(0);
+      s.axes.fill(0); s.buttons.fill(0); this.releases.length = 0;
       this.prev = 0; this.wasBusy = false; this.active = false;
       return;
     }
     this.id = pad.id; this.mapping = pad.mapping;
     for (let i = 0; i < 4; i++) s.axes[i] = pad.axes[i] ?? 0;
     for (let i = 0; i < BUTTONS; i++) s.buttons[i] = pad.buttons[i]?.value ?? 0;
-    this.prev = padEdges(this.prev, s, this.edges);
+    const was = this.prev, now = performance.now();
+    this.prev = padEdges(was, s, this.edges);
+    padReleases(was, this.prev, this.releases);
     const busy = padBusy(s);
     if (busy) { this.lastBusy = performance.now(); this.active = true; }
     if (busy && !this.wasBusy) this.onBusy();
     this.wasBusy = busy;
-    for (const i of this.edges) this.onPress(i);
+    for (const i of this.edges) { this.pressT[i] = now; this.onPress(i); }
+    for (const i of this.releases) this.onRelease(i, now - (this.pressT[i] ?? now));
   }
+
+  /** Drží se tlačítko (> 0,5)? */
+  held(index: number): boolean { return this.connected && (this.state.buttons[index] ?? 0) > 0.5; }
 
   fill(f: InputFrame, dt: number): void {
     if (!this.connected || this.captured()) return;

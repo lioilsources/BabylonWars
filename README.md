@@ -8,7 +8,7 @@ s letadlem** (to Luanti neumí). Luanti verze dál žije ve svém repu.
 
 | | Klávesnice + myš | Gamepad | Dotyk |
 |---|---|---|---|
-| Míření | myš (klikni do hry) | pravá páčka | tah pravým palcem |
+| Míření | myš (klikni do hry) | pravá páčka, k ní gyroskop telefonu (zapnout v nastavení) | tah pravým palcem |
 | Plyn | W / S | levá páčka ↑↓ | levý joystick ↑↓ |
 | Náklon (ponorka, 6DoF: úkrok) | A / D | levá páčka ↔ | levý joystick ↔ |
 | Nahoru / dolů | Space / Shift | L1 / L2 | ▲ / ▼ |
@@ -17,7 +17,7 @@ s letadlem** (to Luanti neumí). Luanti verze dál žije ve svém repu.
 | Střelba | levé tlačítko | R2 | FIRE |
 | Zbraň (kanón / vrták) | kolečko / 1 / 2 | Y | Zbraň |
 | Světlomet | L | X | — |
-| Pohled | V | R3 | — |
+| Pohled | V | R3 (při gyru ťuknout; držet = gyro stojí) | — |
 | Režim | M | d-pad ↑ | Režim |
 | Značka / povely / přestřelka | G / H / Tab | d-pad ↓ / ← / → | Povely, Přestřelka |
 | Mapa | Z | ⋯ (View) | Mapa |
