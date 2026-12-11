@@ -99,10 +99,10 @@ export class Hud {
   }
 
   /** Každý frame: radar; text se přepisuje jen při změně */
-  update(sim: Sim, opts: { radar: boolean; attitude: boolean; control: string }, blips: Blip[] = []): void {
+  update(sim: Sim, opts: { radar: boolean; attitude: boolean; control: string }, blips: Blip[] = [], pad = false): void {
     const s = sim.ship, sub = s.mode === 'sub';
     const w = sim.weapons;
-    this.set(this.mode, `${t(`mode.${s.mode}` as I18nKey)}   ·   ${t(`weapon.${w.weapon}` as I18nKey)}\n${t('hud.modeKey')}`);
+    this.set(this.mode, `${t(`mode.${s.mode}` as I18nKey)}   ·   ${t(`weapon.${w.weapon}` as I18nKey)}\n${t(pad ? 'hud.modePad' : 'hud.modeKey')}`);
     const dm = Math.round(w.drill * 10);
     for (let i = 0; i < 10; i++) this.drill[i].classList.toggle('on', i < dm);
     this.drillRow.classList.toggle('active', w.weapon === 'drill');

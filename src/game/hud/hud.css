@@ -154,3 +154,10 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #2e3155; tou
 #board th, #board td { padding: 3px 6px; text-align: right; }
 #board th:first-child, #board td:first-child { text-align: left; }
 #board tr.me td { background: #ffffff18; }
+/* Ovladač (plán 02): poslední vstup z ovladače schová dotyková tlačítka */
+#hud.pad .btn, #hud.pad .stick-base { display: none !important; }
+#start .pad-keys { display: none; margin: 14px 16px 0; font-size: 12px; opacity: .85; max-width: 760px; line-height: 1.6; }
+#hud.pad #start .keys { display: none; }
+#hud.pad #start .pad-keys { display: block; }
+#says button.sel { border-color: #ffd75e; box-shadow: 0 0 0 2px #ffd75e88; }
+#gp { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); margin: 0; padding: 8px 12px; background: #000a; border-radius: 6px; font-size: 13px; white-space: pre; text-shadow: none; }

@@ -14,6 +14,12 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         SceneDelegateProxy.shared.scene(scene, willConnectTo: session, options: connectionOptions)
     }
 
+    // Hra jen ovladačem nedává dotyky: bez tohohle by displej zhasl.
+    // U aplikace se scénami to musí být tady, v AppDelegate to nedrží.
+    func sceneDidBecomeActive(_ scene: UIScene) {
+        UIApplication.shared.isIdleTimerDisabled = true
+    }
+
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
         SceneDelegateProxy.shared.scene(scene, openURLContexts: URLContexts)
     }
@@ -28,4 +34,11 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 /// (capacitor.config.ts → plugins.SystemBars.hidden).
 class GameViewController: CAPBridgeViewController {
     override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { .all }
+
+    // Gamepad API ve WKWebView chodí jen, když je web view first responder
+    // (WebKit 269292); jinak getGamepads() vrací prázdno.
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        webView?.becomeFirstResponder()
+    }
 }

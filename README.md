@@ -11,13 +11,21 @@ s letadlem** (to Luanti neumí). Luanti verze dál žije ve svém repu.
 | Míření | myš (klikni do hry) | pravá páčka | tah pravým palcem |
 | Plyn | W / S | levá páčka ↑↓ | levý joystick ↑↓ |
 | Náklon (ponorka, 6DoF: úkrok) | A / D | levá páčka ↔ | levý joystick ↔ |
-| Nahoru / dolů | Space / Shift | RB / LT | ▲ / ▼ |
-| Výkrut (`direct`, `stick`, 6DoF, ponorka) | Q / E | d-pad ← → | — |
-| Boost | F / pravé tlačítko / 2× W | A / LB | BOOST |
-| Střelba | levé tlačítko | RT | FIRE |
-| Zbraň (kanón / vrták) | kolečko / 1 / 2 | d-pad ↑ | Zbraň |
-| Mapa | Z | Back / View | Mapa |
-| Nastavení | Esc | Start / Menu | ⚙ |
+| Nahoru / dolů | Space / Shift | L1 / L2 | ▲ / ▼ |
+| Výkrut (`direct`, `stick`, 6DoF, ponorka) | Q / E | držet R1 + pravá páčka ↔ | ↺ / ↻ |
+| Boost | F / pravé tlačítko / 2× W | A / L3 | BOOST |
+| Střelba | levé tlačítko | R2 | FIRE |
+| Zbraň (kanón / vrták) | kolečko / 1 / 2 | Y | Zbraň |
+| Světlomet | L | X | — |
+| Pohled | V | R3 | — |
+| Režim | M | d-pad ↑ | Režim |
+| Značka / povely / přestřelka | G / H / Tab | d-pad ↓ / ← / → | Povely, Přestřelka |
+| Mapa | Z | ⋯ (View) | Mapa |
+| Nastavení | Esc | ≡ (Menu) | ⚙ |
+| Zpět (zavřít) | Esc | B | — |
+
+Ovladač (např. Backbone s telefonem): mapování, diagnostika `/gp` a pasti
+v [docs/gamepad.md](docs/gamepad.md).
 
 Přepínače: **M** ponorka → stíhačka → stíhačka 6DoF (výchozí ponorka jako v Luanti;
 režim a zbraň ukazuje štítek vlevo nahoře), **C** řízení

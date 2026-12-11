@@ -15,7 +15,8 @@ export interface Settings {
   zoom: number;
   quality: Quality;
   mouseSens: number;         // rad / px
-  invertY: boolean;
+  invertY: boolean;         // myš i pravá páčka ovladače
+  padSens: number;           // citlivost míření pravou páčkou (násobek)
   lang: Lang;
   music: boolean;
   musicVolume: number;       // 0 … 1 (dw_music_volume v Luanti = 0.6)
@@ -38,7 +39,8 @@ export const TUNING = {
     high: { r0: 128, maxLod: 3, scaleCap: 2, uploads: 2 },
   },
   gamepadDeadzone: 0.12,
-  gamepadAimRate: 2.4,       // rad/s při plné výchylce pravé páčky
+  gamepadAimRate: 2.4,       // rad/s při plné výchylce pravé páčky (× padSens)
+  gamepadTriggerOn: 0.35,    // práh spouště R2 (střelba)
   touchAimSens: 0.006,       // rad / px
   chaseOffset: { x: 0, y: 2.5, z: -10 },
   chaseStiffness: 18,        // 1/s, kriticky tlumená pružina
@@ -64,7 +66,7 @@ const isTouch = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coars
 
 export const defaults = (): Settings => ({
   mode: 'sub', control: 'free', horizonTilt: 1, subTilt: 0.3, view: 'chase', zoom: 0,
-  quality: isTouch ? 'low' : 'high', mouseSens: 0.0022, invertY: false,
+  quality: isTouch ? 'low' : 'high', mouseSens: 0.0022, invertY: false, padSens: 1,
   lang: defaultLang(), music: true, musicVolume: 0.6, sfxVolume: 0.8,
   headlight: true, radar: true, attitude: true, stats: false, bridgeUrl: '', pilotName: '',
 });

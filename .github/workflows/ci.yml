@@ -54,3 +54,9 @@ jobs:
       - name: Assemble debug APK
         working-directory: android
         run: ./gradlew assembleDebug --no-daemon
+      # debug APK z větve na zkoušku v telefonu bez tagu
+      - uses: actions/upload-artifact@v4
+        with:
+          name: doggiowars-debug-apk
+          path: android/app/build/outputs/apk/debug/*.apk
+          retention-days: 14

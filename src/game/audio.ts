@@ -42,7 +42,8 @@ export class AudioSys {
   get format(): string { return this.ext; }
   has(name: string): boolean { return this.variants.has(name); }
 
-  private unlock(): void {
+  /** Vytvoří / probudí AudioContext (gesto; z ovladače jen pokus) */
+  unlock(): void {
     if (!this.ctx) {
       const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AC) return;
