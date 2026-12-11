@@ -11,7 +11,7 @@ import { SceneInstrumentation } from '@babylonjs/core/Instrumentation/sceneInstr
 import { SetMissingSideEffectWarningsEnabled } from '@babylonjs/core/Misc/devTools';
 
 import { parseSeed } from '../gen/lcg';
-import { frameSpawn, islandForCell, nearestIsland, spawnPosNear } from '../gen/islands';
+import { frameSpawn, islandForCell, nearestIsland, nearestIslandOfBiome, spawnPosNear } from '../gen/islands';
 import { TICK_DT } from '../sim/constants';
 import { Creatures, SPECIES, SPECIES_NAMES, type Species } from '../sim/creatures';
 import { cameraAttitude, headingAngle, type ShipMode } from '../sim/flight';
@@ -31,7 +31,8 @@ import { NODES } from '../voxel/registry';
 import { AudioSys, impactMaterial, type LoopSound } from './audio';
 import { CameraRig } from './camera-rig';
 import { ChunkRenderer } from './chunk-renderer';
-import { Console } from './commands';
+import { Console, runCommand, type CommandContext } from './commands';
+import { findShot, startCapture } from './capture/capture';
 import { CreaturesView } from './entities/creatures-view';
 import { createFighter } from './entities/fighter';
 import { ShipsView, TEAM_COLOR } from './entities/ships-view';
@@ -92,6 +93,18 @@ async function boot(): Promise<void> {
 
   const params = new URLSearchParams(location.search);
   const seed = parseSeed(params.get('seed') ?? '42');
+  // režim natáčení (plán 04): ?capture&shot=<jméno>&hud=pad|touch|off&lang=cs
+  const shot = params.has('capture') ? findShot(params.get('shot')) : null;
+  const hudMode = params.get('hud') ?? 'pad';
+  // ovladač při natáčení není připojený: HUD ovladače se drží natvrdo
+  const capPad = shot !== null && hudMode === 'pad';
+  if (shot) {
+    const l = params.get('lang');
+    if (l === 'cs' || l === 'en') { settings.lang = l; setLang(l); }
+    settings.quality = 'high';
+    settings.music = false;
+    settings.stats = false;
+  }
 
   const scene = new Scene(engine);
   scene.clearColor = new Color4(SKY_BASE.r, SKY_BASE.g, SKY_BASE.b, 1);
@@ -129,6 +142,8 @@ async function boot(): Promise<void> {
     sky.setRadius(range * 1.5);
   };
   applyQuality(settings.quality);
+  // natáčení: plné rozlišení displeje (jinak strop kvality)
+  if (shot) engine.setHardwareScalingLevel(1 / (devicePixelRatio || 1));
 
   const audio = new AudioSys(BASE, manifest.sounds ?? [], { music: settings.musicVolume, sfx: settings.sfxVolume });
   audio.musicOn = settings.music;
@@ -261,7 +276,7 @@ async function boot(): Promise<void> {
   hudRoot.append(gpEl);
   const toggleGp = (): void => { gpEl.classList.toggle('hidden'); };
 
-  const konsole: Console = new Console(hudRoot, {
+  const cmdCtx: CommandContext = {
     seed, teleport, pos: () => sim.ship.pos, say: (m) => konsole.say(m),
     setMode: (m) => setMode(m),
     toggle: toggleSetting,
@@ -305,7 +320,8 @@ async function boot(): Promise<void> {
       qaxis(f, s.att, 2);
       return creatures.spawn(name as Species, s.pos.x + f.x * 30, s.pos.y + 5, s.pos.z + f.z * 30) !== null;
     },
-  });
+  };
+  const konsole: Console = new Console(hudRoot, cmdCtx);
 
   // chatbridge: ?bridge=URL v adrese má přednost a uloží se
   const bridgeParam = params.get('bridge');
@@ -719,8 +735,10 @@ async function boot(): Promise<void> {
     return { x: ((p.x + 1) / 2) * canvas.clientWidth, y: ((1 - p.y) / 2) * canvas.clientHeight };
   };
 
-  engine.runRenderLoop(() => {
-    const dt = Math.min(engine.getDeltaTime() / 1000, 0.25);
+  const renderFrame = (): void => {
+    // natáčení: přesně jeden tick na snímek, bez interpolace
+    const dt = shot ? TICK_DT : Math.min(engine.getDeltaTime() / 1000, 0.25);
+    if (shot) acc = 0;
     acc += dt;
     let ticks = Math.floor(acc / TICK_DT);
     if (ticks > 5) { ticks = 5; acc = ticks * TICK_DT; }
@@ -849,7 +867,7 @@ async function boot(): Promise<void> {
     project(s.aim, aimEl);
     project(tmp, noseEl);
     const bl = collectBlips();
-    hud.update(sim, settings, bl, gamepad.active);
+    hud.update(sim, settings, bl, gamepad.active || capPad);
     if (!gpEl.classList.contains('hidden')) gpEl.textContent = `${gamepad.debug()}\n${gyro.debug(gamepad.held(PAD_GYRO_HOLD))}`;
     map.draw(s.pos.x, s.pos.z, headingAngle(s.att), bl);
     if (race && !race.finished) projectPoint(race.nextCheckpoint, hud.raceWp, true);
@@ -875,7 +893,46 @@ async function boot(): Promise<void> {
       }
       statT = 0; frames = 0; worstMs = 0; chunks.stats.uploadMs = 0;
     }
-  });
+  };
+  if (shot) {
+    hudRoot.classList.add('capture');
+    if (hudMode === 'off') hudRoot.classList.add('capture-off');
+    if (capPad) hudRoot.classList.add('pad');
+    hideStart();
+    startCapture(shot, {
+      input, dt: TICK_DT, frame: renderFrame,
+      run: (line) => runCommand(line, cmdCtx),
+      tap: (k) => {
+        if (k === 'weapon') cycleWeapon();
+        else if (k === 'view') toggleView();
+        else if (k === 'mode') toggleMode();
+        else toggleSetting('headlight');
+      },
+      settle: () => { chunks.update(rPos.x, rPos.y, rPos.z); return chunks.busy; },
+      render: () => scene.render(),
+      ship: () => sim.ship,
+      solid: world.isSolid,
+      prey: (kind) => {
+        let best: Vec3 | null = null, bd = Infinity;
+        const p = sim.ship.pos;
+        const take = (q: Vec3): void => {
+          const d = (q.x - p.x) ** 2 + (q.y - p.y) ** 2 + (q.z - p.z) ** 2;
+          if (d < bd) { bd = d; best = q; }
+        };
+        if (kind === 'bot') {
+          // místo kousek za botem: záběr „sedím mu na ocase“
+          for (const m of match.ships.values()) {
+            if (m.id === match.localId || m.sim.dead) continue;
+            const q = m.sim.ship.pos, f = qaxis(vec3(), m.sim.ship.att, 2);
+            take(vec3(q.x - f.x * 22, q.y - f.y * 22 + 3, q.z - f.z * 22));
+          }
+        }
+        else for (const c of creatures.list) if (c.species.startsWith(kind)) take(c.pos);
+        return best;
+      },
+      islandOf: (b) => nearestIslandOfBiome(sim.ship.pos.x, sim.ship.pos.z, b, seed)?.isl ?? null,
+    });
+  } else engine.runRenderLoop(renderFrame);
 
   function project(dir: Vec3, elm: HTMLElement): void {
     const cam = rig.camera;

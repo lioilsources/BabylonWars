@@ -1,6 +1,6 @@
 node_modules/
 dist/
-run/
+/run
 .env
 .DS_Store
 .wrangler/
