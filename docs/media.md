@@ -41,3 +41,8 @@ Hra sama umí jen češtinu a angličtinu, ostatní popisy to uvádějí na konc
 
 Texty ani popisky v `captions.json` nesmí slibovat víc, než umí build v obchodě. Bez
 proměnné `ROOMS_URL` nemá build multiplayer, proto popisky mluví jen o botech.
+
+Nahrání do obchodů: `scripts/store-upload.ts ios|android` (fastlane deliver / supply, texty
+a screenshoty; build ani odeslání k review ne). iOS potřebuje klíč s rolí App Manager
+(`ASO App Manager`, viz Distribution `docs/ucty.md`), Play publisher účet. Na Play musí být
+appka nejdřív ručně založená, jinak API hlásí „Package not found“.
