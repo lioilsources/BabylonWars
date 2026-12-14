@@ -171,15 +171,51 @@ Plán: [`Prompts/01-PLAN-multiplayer.md`](../Prompts/01-PLAN-multiplayer.md). Ta
   příprava nebo zbývající čas“, značka VLAJKA (u nosiče jeho loď), značka
   CÍL pro útočníky, vlajka na radaru, hlášky vlajky v přehledu vlevo,
   na konci tabulka s vlajkami a nejlepšími časy.
-- Zbývá (část 2): CTF, body hráčů (§8), nejlepší stavitel/ženista/běžec,
-  zápis výsledků do D1, prodloužení při remíze.
+
+## CTF, body hráčů a výsledky v D1 (M5, část 2)
+
+- **CTF:** `/ctf` nebo tlačítko „CTF“. Stejná aréna, každý tým má vlajku
+  na svém ostrově (tým 1 první, tým 2 druhý). Bez přípravy a bez kol;
+  do 3 bodů nebo 10 minut. Automat vlajky je společný s Obléháním
+  (`flags[]`, každá vlajka patří týmu): soupeř ji sebere průletem, vlastní
+  tým ji dotykem vrátí, nosič nese nejvýš jednu. **Bod se počítá, i když
+  vlastní vlajka není doma** (plán §6, malé týmy). Po bodu jde vlajka domů.
+- **Prodloužení:** remíza v čase → 2 minuty, první bod vyhrává; pak remíza.
+  Jen CTF (Obléhání rozhodne čas a vzdálenost). Vypnutí stavby a rozpad
+  pancíře přijdou s opevněním (M6).
+- **Body hráče** (`PTS` v `src/net/protocol.ts`, počítá místnost): donesení 100,
+  asistence 40 (nesl ji na téže cestě od domova, nebo byl do 30 m od nosiče),
+  sebrání 20 (jednou za cestu), přihrávka 30 (bod do 30 s), návrat vlastní
+  vlajky 20, sestřel 10 / nosiče 30, +10 do 80 m od vlastní vlajky, asistence
+  u sestřelu 5 (zásah cíle v posledních 10 s), výdrž 5 obráncům do 80 m každých
+  30 s, kdy je vlajka doma a soupeř do 100 m. Body za pancíř, opravy, pláty
+  a průraz přijdou s M6. Body platí i v Přestřelce (sestřely).
+- **Tabulka** řadí podle bodů (sloupce Body, Vlajky, Sestřely, Smrti), na konci
+  zápasu i **nejlepší stavitel, ženista a běžec** = hráč s nejvíc body v roli
+  (ponorka, 6DoF, stíhačka), ve které naposled vzlétl.
+- **Identita:** `POST /hello` vrátí `{pid, tok}`: UUID a HMAC-SHA256 tokenu
+  klíčem serveru (`src/net/identity.ts`). Klíč vznikne při prvním volání
+  v úložišti objektu `Lobby`, žádný ruční secret. Klient si identitu uloží
+  do localStorage (zvlášť pro každý server) a posílá ji v `hello`. Žádné účty.
+- **Výsledky:** na konci zápasu místnost pošle lobby `MatchResult` (jen hráči
+  s identitou). Lobby ověří tokeny (podvržené zahodí) a jednou dávkou zapíše
+  do D1 `matches`, `players`, `match_players` (tabulky z plánu §4.5, vzniknou
+  samy při prvním zápisu). Klient do D1 nikdy nepíše. Bez vazby `DB` nebo při
+  chybě D1 se hraje dál, výsledek se jen nezapíše.
+- **Žebříček:** `GET /top?mode=ctf|siege|fight&week=1` — součet bodů ze zápasů
+  s aspoň 4 hráči (celkově, nebo za 7 dní), 20 řádků, lobby ho drží 60 s
+  v paměti. Obrazovka žebříčku ve hře zatím není.
+- **Databáze:** vazba `DB` v `server/wrangler.jsonc` bez `database_id`; wrangler
+  ji při prvním nasazení založí sám (jméno `babylonwars`). Token proto
+  potřebuje i oprávnění **D1: Edit**. Lokálně (`wrangler dev`) je D1 v souboru.
 
 ## První nasazení (ruční kroky v účtu)
 
 1. Účet Cloudflare (free plán stačí). V dashboardu **Workers & Pages** jednou
    otevři přehled, ať se založí subdoména `<něco>.workers.dev`.
 2. **API token:** My Profile → API Tokens → Create Token → šablona
-   **Edit Cloudflare Workers** → účet vyber svůj → vytvořit.
+   **Edit Cloudflare Workers** → přidej oprávnění **Account · D1 · Edit**
+   (výsledky zápasů) → účet vyber svůj → vytvořit.
 3. **Account ID:** dashboard → Workers & Pages → pravý sloupec.
 4. Secrets do repa (hodnoty zadáš sám, do chatu je nepiš):
 

@@ -8,7 +8,7 @@ import { WEAPON } from '../sim/weapons';
 import type { Arena } from '../sim/arena';
 
 /** Zvyš při každé nekompatibilní změně zpráv; starší klient dostane chybu `proto` */
-export const PROTO = 7;
+export const PROTO = 8;
 
 export const NET = {
   SEND_MS: 100,          // klient posílá stav 10× za sekundu
@@ -64,6 +64,32 @@ export const NET = {
   FLAG_CAP_R: 30,          // m: donesení k vlastní vlajkové tyči
   FLAG_RETURN_MS: 20_000,  // upuštěná vlajka se sama vrátí domů
   FLAG_PASS_MS: 1_000,     // kdo vlajku odhodil, nesebere ji hned zpátky
+  CTF_MS: 600_000,         // CTF: 10 minut…
+  CTF_CAPS: 3,             // …nebo do 3 bodů
+  OT_MS: 120_000,          // prodloužení při remíze (CTF): 2 minuty, první bod vyhrává
+  ASSIST_R: 30,            // m: asistence při donesení (spoluhráč tak blízko nosiče)
+  PASS_WINDOW_MS: 30_000,  // přihrávka se počítá, když do tolika ms padne bod
+  DMG_ASSIST_MS: 10_000,   // asistence u sestřelu: zásah cíle nejdéle před tolika ms
+  NEAR_FLAG_R: 80,         // m: sestřel u vlastní vlajky (bonus) a obránce při výdrži
+  HOLD_MS: 30_000,         // výdrž: každých 30 s, kdy je vlajka doma…
+  HOLD_ENEMY_R: 100,       // …a soupeř do 100 m od ní
+  RANKED_MIN: 4,           // do žebříčku jdou zápasy s aspoň tolika hráči
+  TOP_CACHE_MS: 60_000,    // žebříček drží lobby v paměti
+  TOP_ROWS: 20,
+} as const;
+
+/** Body hráče (plán 01, §8); triky v PvP body nedávají */
+export const PTS = {
+  CAP: 100,          // donesení vlajky
+  ASSIST: 40,        // nesl ji dřív, nebo byl do ASSIST_R při donesení
+  TAKE: 20,          // sebrání (jednou za cestu vlajky od domova)
+  PASS: 30,          // přihrávka, po které do PASS_WINDOW_MS padne bod
+  RETURN: 20,        // návrat vlastní vlajky
+  KILL: 10,
+  KILL_ASSIST: 5,
+  KILL_CARRIER: 30,  // sestřel nosiče (místo KILL)
+  KILL_NEAR_FLAG: 10, // navíc: cíl do NEAR_FLAG_R od vlastní vlajky
+  HOLD: 5,           // výdrž obránce
 } as const;
 
 /** Kód místnosti: 5 znaků bez zaměnitelných (0/O, 1/I/L) */
@@ -88,9 +114,10 @@ export type ClientMsg =
    * seed = svět klienta; první hráč určí svět místnosti. epoch + since =
    * kterou verzi logu úprav klient zná a kolik z ní už má (po výpadku spojení
    * dostane jen zbytek). pub = přišel přes „Hrát spolu“: první hráč tím
-   * místnost zveřejní v lobby (pozvánka odkazem ji nechá soukromou)
+   * místnost zveřejní v lobby (pozvánka odkazem ji nechá soukromou).
+   * pid + tok = identita z POST /hello (výsledky v D1; bez ní hra jde, jen se nezapíše)
    */
-  | { t: 'hello'; proto: number; name: string; seed: number; epoch?: number; since?: number; pub?: boolean }
+  | { t: 'hello'; proto: number; name: string; seed: number; epoch?: number; since?: number; pub?: boolean; pid?: string; tok?: string }
   | { t: 'ping'; c: number }
   /** společný závod: start a kurz trati (trať z nich spočítá každý stejně) */
   | { t: 'race'; x: number; y: number; z: number; hx: number; hz: number; salt: number }
@@ -107,36 +134,44 @@ export type ClientMsg =
   | { t: 'hurt'; d: number }
   /** role = režim lodi (index do codec.MODES); místnost ji použije při dalším návratu do hry */
   | { t: 'role'; m: number }
-  /** Obléhání: založ zápas; nosič vlajku odhodí (přihrávka) */
+  /** Obléhání / CTF: založ zápas; nosič vlajku odhodí (přihrávka) */
   | { t: 'siege' }
+  | { t: 'ctf' }
   | { t: 'drop' };
 
-/** Hráč v Přestřelce: tým, skóre a kdy se vrátí do hry (0 = žije) */
-export interface FighterInfo { id: number; team: 1 | 2; kills: number; deaths: number; hp: number; back: number }
+/** Hráč v zápase: tým, skóre, body, role (index do MODES) a kdy se vrátí do hry (0 = žije) */
+export interface FighterInfo { id: number; team: 1 | 2; kills: number; deaths: number; hp: number; back: number; pts: number; caps: number; role: number }
 
 /** Stav Přestřelky: začátek, konec (čas místnosti), skóre týmů, hráči */
 export interface FightInfo {
   at: number; end: number; score: [number, number]; players: FighterInfo[];
-  /** Obléhání (bez něj Přestřelka) */
-  siege?: SiegeInfo;
+  /** Obléhání nebo CTF (bez něj Přestřelka) */
+  game?: FlagGame;
 }
 
-/** Vlajka: s 0 doma, 1 nese ji `by`, 2 leží (vrátí se v `until`) */
-export interface FlagInfo { s: 0 | 1 | 2; by: number; x: number; y: number; z: number; until: number }
+/** Vlajka týmu `team` (stojí na arena.spot[team − 1]): s 0 doma, 1 nese ji `by`, 2 leží (vrátí se v `until`) */
+export interface FlagInfo { team: 1 | 2; s: 0 | 1 | 2; by: number; x: number; y: number; z: number; until: number }
+
+export type FlagMode = 'siege' | 'ctf';
 
 /**
- * Obléhání: dvě kola, v každém brání jeden tým vlajku na svém ostrově.
- * start = začátek kola (obránci ve hře), play = útočníci ve hře, rend = konec kola.
- * caps = donesené vlajky týmů, best = nejrychlejší donesení (ms od play, −1 žádné),
- * near = nejmenší vzdálenost vlajky od cíle útočníků (m, −1 nikdy nehnuli).
+ * Zápas o vlajku. Obléhání: dvě kola, v každém brání tým `def` jedinou vlajku
+ * na svém ostrově. CTF: každý tým má vlajku doma (def = 0), jedno kolo.
+ * start = začátek kola (obránci ve hře), play = útočníci ve hře, rend = konec kola
+ * (v CTF start = play). caps = body týmů, best = nejrychlejší donesení
+ * (ms od play, −1 žádné), near = nejmenší vzdálenost vlajky od cíle útočníků
+ * (m, −1 nikdy nehnuli; jen Obléhání), ot = běží prodloužení (první bod vyhrává).
  */
-export interface SiegeInfo {
-  arena: Arena; round: 0 | 1; def: 1 | 2; start: number; play: number; rend: number;
-  flag: FlagInfo; caps: [number, number]; best: [number, number]; near: [number, number];
+export interface FlagGame {
+  mode: FlagMode; arena: Arena; round: 0 | 1; def: 0 | 1 | 2; start: number; play: number; rend: number;
+  flags: FlagInfo[]; caps: [number, number]; best: [number, number]; near: [number, number]; ot: boolean;
 }
 
-/** Událost vlajky pro hlášky (id = hráč) */
-export type FlagEvent = { k: 'take' | 'drop' | 'pass' | 'return' | 'cap' | 'round'; id: number };
+/** Událost vlajky pro hlášky (id = hráč, f = tým, jehož vlajka to je; ot = začalo prodloužení) */
+export type FlagEvent = { k: 'take' | 'drop' | 'pass' | 'return' | 'cap' | 'round' | 'ot'; id: number; f?: 1 | 2 };
+
+/** Nejlepší hráč každé role (index do MODES: stavitel, běžec, ženista podle lodi); 0 = nikdo */
+export type BestRoles = [number, number, number];
 
 export interface RaceStart { x: number; y: number; z: number; hx: number; hz: number; salt: number }
 
@@ -158,7 +193,7 @@ export type ServerMsg =
   /** sestřel (by = 0: náraz); `back` = čas místnosti, kdy se vrátí (vlna) */
   | { t: 'kill'; id: number; by: number; back: number; score: [number, number] }
   /** konec Přestřelky s konečným skóre */
-  | { t: 'end'; score: [number, number]; players: FighterInfo[]; siege?: SiegeInfo; win?: 0 | 1 | 2 }
+  | { t: 'end'; score: [number, number]; players: FighterInfo[]; game?: FlagGame; win?: 0 | 1 | 2; best?: BestRoles }
   /** idle = vyřazen pro nečinnost (připojí se znovu, až se hráč pohne) */
   | { t: 'error'; code: 'proto' | 'full' | 'hello' | 'idle' };
 

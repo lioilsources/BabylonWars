@@ -27,3 +27,20 @@ export async function quickCode(roomsUrl: string): Promise<string | null> {
   const d = await call(`${httpOf(roomsUrl)}/quick`, { method: 'POST' }) as { code?: string } | null;
   return parseRoomCode(d?.code);
 }
+
+export interface Ident { pid: string; tok: string }
+
+/**
+ * Identita hráče pro výsledky v D1 (plán 01, §4.5): jednou POST /hello,
+ * pak z localStorage (pro každý server zvlášť, token podepisuje jeho klíč).
+ * Žádné účty ani e-maily; null = hraje se bez zápisu.
+ */
+export async function identity(roomsUrl: string): Promise<Ident | null> {
+  const key = `bw.ident:${httpOf(roomsUrl)}`;
+  const ok = (d: unknown): d is Ident => !!d && typeof (d as Ident).pid === 'string' && typeof (d as Ident).tok === 'string';
+  try { const d: unknown = JSON.parse(localStorage.getItem(key) ?? 'null'); if (ok(d)) return d; } catch { /* poškozené: nová */ }
+  const d = await call(`${httpOf(roomsUrl)}/hello`, { method: 'POST' });
+  if (!ok(d)) return null;
+  try { localStorage.setItem(key, JSON.stringify({ pid: d.pid, tok: d.tok })); } catch { /* soukromé okno */ }
+  return { pid: d.pid, tok: d.tok };
+}

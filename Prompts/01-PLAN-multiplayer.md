@@ -479,7 +479,11 @@ závěrečná obrazovka, zápis výsledků do D1.
 
 **Stav:** první část hotová — Obléhání (aréna ze seedu, automat vlajky
 v místnosti, přihrávka, příprava, dvě kola s výměnou stran, vítěz, HUD;
-`docs/multiplayer.md`). Zbývá CTF, body hráčů, zápis do D1, prodloužení.
+`docs/multiplayer.md`). Druhá část hotová taky: CTF (dvě vlajky, do 3 bodů
+nebo 10 min, prodloužení), body hráčů podle §8 bez položek opevnění,
+nejlepší stavitel/ženista/běžec, identita `POST /hello` s HMAC tokenem,
+zápis výsledků do D1 přes lobby a `GET /top`. Zbývá akceptace hraním
+na ostrém serveru a obrazovka žebříčku.
 
 ### M6 — Opevnění (L)
 Pancíř (nody, textury), stavěč a pravidla stavby, vrták × pancíř, opravy,
