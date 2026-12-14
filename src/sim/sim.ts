@@ -10,6 +10,7 @@ import { award, checkTriggers, createPilot, detectTricks, stepTrick, updateInput
 import type { WorldQuery } from './world-query';
 import { startRace, type Race } from './race';
 import { Weapons } from './weapons';
+import { BASE_HULL, CLASSES } from './classes';
 
 export const SHIP_RADIUS = 1.5;
 const RESPAWN_DELAY = 3;
@@ -144,7 +145,7 @@ export class Sim {
   respawn(at?: { x: number; y: number; z: number; yaw: number }): void {
     const s = this.ship;
     const sp = at ?? this.world.spawnNear(s.pos.x, s.pos.z);
-    const n = createShip(vec3(sp.x, sp.y, sp.z), sp.yaw, s.mode);
+    const n = createShip(vec3(sp.x, sp.y, sp.z), sp.yaw, s.mode, s.role);
     n.control = s.control;
     Object.assign(s, n);
     this.dead = false;
@@ -152,9 +153,18 @@ export class Sim {
     this.events.push({ type: 'respawned' });
   }
 
+  /** Týmový zápas: třída lodi (trup, rychlost, boost) podle režimu; trup se srovná s novým maximem */
+  setRole(on: boolean): void {
+    const s = this.ship;
+    s.role = on;
+    s.maxHp = on ? CLASSES[s.mode].hull : BASE_HULL;
+    s.hp = Math.min(s.hp, s.maxHp);
+  }
+
   setMode(mode: ShipMode): void {
     const s = this.ship;
     s.mode = mode;
+    if (s.role) { s.maxHp = CLASSES[mode].hull; s.hp = Math.min(s.hp, s.maxHp); }
     s.trick = null;
     s.stickX = 0; s.stickY = 0;
     syncEuler(s);

@@ -7,7 +7,7 @@
 import { WEAPON } from '../sim/weapons';
 
 /** Zvyš při každé nekompatibilní změně zpráv; starší klient dostane chybu `proto` */
-export const PROTO = 5;
+export const PROTO = 6;
 
 export const NET = {
   SEND_MS: 100,          // klient posílá stav 10× za sekundu
@@ -46,7 +46,6 @@ export const NET = {
   FIGHT_MS: 600_000,       // Přestřelka (M4): 10 minut
   FIGHT_DELAY: 5_000,      // ms od /fight do začátku (odpočet, rozlet k týmům)
   FIGHT_COOLDOWN: 15_000,  // nová Přestřelka nejdřív po tolika ms od konce předchozí
-  HP: 100,                 // trup (role s jiným trupem přijdou v M4 část 2)
   GUN_DAMAGE: WEAPON.GUN_DAMAGE,     // kanón a vrták proti lodím (zdroj: sim/weapons.ts)
   DRILL_DAMAGE: WEAPON.DRILL_DAMAGE,
   WAVE_MS: 10_000,         // respawn ve vlnách po 10 s od začátku zápasu…
@@ -97,7 +96,9 @@ export type ClientMsg =
   /** Přestřelka: založ zápas; zásah cizí lodi (w: 0 kanón, 1 vrták); vlastní poškození (náraz) */
   | { t: 'fight' }
   | { t: 'hit'; id: number; w: number }
-  | { t: 'hurt'; d: number };
+  | { t: 'hurt'; d: number }
+  /** role = režim lodi (index do codec.MODES); místnost ji použije při dalším návratu do hry */
+  | { t: 'role'; m: number };
 
 /** Hráč v Přestřelce: tým, skóre a kdy se vrátí do hry (0 = žije) */
 export interface FighterInfo { id: number; team: 1 | 2; kills: number; deaths: number; hp: number; back: number }

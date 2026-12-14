@@ -7,6 +7,7 @@
 import { C } from './constants';
 import { attFromEuler, type ShipState, type ScriptedTrick } from './flight';
 import { BTN } from './input';
+import { CLASSES } from './classes';
 import { qaxis } from './math';
 
 const DOUBLE_TAP = 0.35;
@@ -93,7 +94,7 @@ export function checkTriggers(p: Pilot, s: ShipState, e: TrickEvents, ev: SimEve
     return;
   }
   // boost: PLACE (F / pravé tlačítko / A) nebo dvojťuk W (jen klávesnice) — ve všech presetech
-  if ((e.tap & BTN.PLACE || (doubleW && e.double & BTN.UP)) && s.boostMeter >= 25 && s.boostTime <= 0 && s.mode !== 'sub') {
+  if ((e.tap & BTN.PLACE || (doubleW && e.double & BTN.UP)) && s.boostMeter >= 25 && s.boostTime <= 0 && (s.role ? CLASSES[s.mode].boost : s.mode !== 'sub')) {
     s.boostMeter -= 25;
     s.boostTime = 2.0;
     ev.push({ type: 'boost' }, { type: 'flash', text: 'BOOST!', color: '#66CCFF' });

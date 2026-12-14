@@ -12,7 +12,7 @@
 // posledních stavů a kadence. Sestřelený se vrátí v nejbližší vlně.
 // Stav zápasu žije jen v paměti (hibernace ho zahodí; při hře se nespí).
 import {
-  bodyPos, decodeClient, decodeState, encodeEdits, FLAG_IFRAME, encodeMobs, encodeSnap, logEntry, MSG_EDIT, MSG_STATE, newNetState, stateBody,
+  bodyPos, decodeClient, decodeState, encodeEdits, FLAG_IFRAME, encodeMobs, hullOf, MODES, encodeSnap, logEntry, MSG_EDIT, MSG_STATE, newNetState, stateBody,
   type InEdit, type SnapEntry,
 } from './codec';
 import { cleanName, NET, PROTO, type ClientMsg, type FightInfo, type FighterInfo, type ServerMsg } from './protocol';
@@ -40,6 +40,8 @@ interface Player {
   etokens: number; erefill: number;
   /** poslední pohyb (změněný stav nebo „here“) a poslední povel/značka */
   active: number; said: number;
+  /** zvolená role (index do MODES); trup podle ní dostane při návratu do hry */
+  role: number;
 }
 
 /** Trvalé úložiště místnosti (Durable Object: SQLite); bez něj jen v paměti */
@@ -98,7 +100,7 @@ export class RoomCore {
 
   private blank(id: number, name: string, hello: boolean): Player {
     const now = this.now();
-    return { id, name, hello, body: null, t: -Infinity, tokens: NET.STATE_BURST, refill: now, etokens: NET.EDIT_BURST, erefill: now, active: now, said: -Infinity };
+    return { id, name, hello, body: null, t: -Infinity, tokens: NET.STATE_BURST, refill: now, etokens: NET.EDIT_BURST, erefill: now, active: now, said: -Infinity, role: 1 };
   }
 
   attachment(id: number): PlayerAttachment | null {
@@ -243,6 +245,7 @@ export class RoomCore {
     if (m?.t === 'fight' && p.hello) { this.startFight(); return; }
     if (m?.t === 'hit' && p.hello) { this.hit(p, m.id, m.w); return; }
     if (m?.t === 'hurt' && p.hello) { this.hurt(p, m.d); return; }
+    if (m?.t === 'role' && p.hello) { if (Number.isInteger(m.m) && m.m >= 0 && m.m < MODES.length) p.role = m.m; return; }
     if (m?.t !== 'hello' || p.hello) return;
     if (m.proto !== PROTO) { this.reject(p.id, 'proto'); return; }
     if (this.count >= NET.MAX_PLAYERS) { this.reject(p.id, 'full'); return; }
@@ -281,7 +284,7 @@ export class RoomCore {
   }
 
   private enlist(f: Fight, id: number, team: 1 | 2, back: number): void {
-    f.f.set(id, { id, team, kills: 0, deaths: 0, hp: NET.HP, back, protect: back + NET.PROTECT_MS, htokens: NET.HIT_BURST, hrefill: this.now() });
+    f.f.set(id, { id, team, kills: 0, deaths: 0, hp: hullOf(this.players.get(id)?.role ?? 1), back, protect: back + NET.PROTECT_MS, htokens: NET.HIT_BURST, hrefill: this.now() });
   }
 
   private smaller(f: Fight): 1 | 2 {
@@ -303,7 +306,7 @@ export class RoomCore {
 
   /** Sestřelený se vrátil (nastala jeho vlna): plný trup, ochrana */
   private revive(x: Fighter, now: number): void {
-    if (x.back && now >= x.back) { x.protect = x.back + NET.PROTECT_MS; x.back = 0; x.hp = NET.HP; }
+    if (x.back && now >= x.back) { x.protect = x.back + NET.PROTECT_MS; x.back = 0; x.hp = hullOf(this.players.get(x.id)?.role ?? 1); }
   }
 
   /** Zápas běží a hráč v něm žije */

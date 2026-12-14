@@ -467,7 +467,9 @@ u všech stejné; role se hrají znatelně jinak.
 
 **Stav:** první část hotová (životy a skóre v místnosti, zásahy hlášené
 střelcem s kontrolou, týmy a barvy, vlny respawnu, přehled sestřelů, tabulka
-skóre, mód Přestřelka; `docs/multiplayer.md`). Zbývá výběr role.
+skóre, mód Přestřelka; `docs/multiplayer.md`). Druhá část (výběr role:
+trup a rychlost podle lodi v `src/sim/classes.ts`, role platí od spawnu)
+hotová taky. Zbývá akceptace hraním 2v2 na ostrém serveru.
 
 ### M5 — Vlajka: Obléhání a CTF (L)
 Automat vlajky v `RoomCore`, přihrávka, výběr arény ze seedu, průběh zápasu

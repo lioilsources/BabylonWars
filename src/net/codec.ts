@@ -15,6 +15,7 @@
 //   za blokem úprav ve stavu správce: [u8 n] + n × tvor (MOB bajtů)
 //   tvor = [u16 id][u8 druh][f32×3 pozice][i16×3 yaw, pitch, roll (rad·10⁴)]
 //   místnost → ostatní: [u8 MSG_MOBS][f64 čas stavu správce][u8 n] + n × tvor
+import { CLASSES } from '../sim/classes';
 import type { MobSample } from '../sim/creatures';
 import type { Quat, Vec3 } from '../sim/math';
 import { opLength, opSize, readOp, writeOp, type EditOp } from './edits';
@@ -35,6 +36,8 @@ export const FLAG_DEAD = 1, FLAG_BOOST = 2;
 /** drží spoušť (kanón / vrták) — ostatní kreslí střely; výkrut = nezranitelnost */
 export const FLAG_FIRE = 4, FLAG_DRILL = 8, FLAG_IFRAME = 16;
 export const MODES = ['sub', 'fighter', 'space'] as const;
+/** trup role (index do MODES) v týmovém zápase; neznámá role = stíhačka */
+export const hullOf = (role: number): number => CLASSES[MODES[role] ?? 'fighter'].hull;
 
 export interface NetState {
   pos: Vec3; vel: Vec3; att: Quat;
