@@ -87,9 +87,12 @@ async function frameLayer(page: Page, W: number, H: number, caption: string, sub
 
 /** klip vsazený do rámu */
 function framed(clip: string, f: { bg: string; mask: string; x: number; y: number; w: number; h: number }, file: string): string {
+  // pozadí a maska jsou nekonečná smyčka: alphamerge musí skončit s klipem (jinak opakuje poslední snímek),
+  // -t navíc ořízne výstup na délku klipu jako pojistka
+
   ff(['-i', clip, '-loop', '1', '-i', f.bg, '-loop', '1', '-i', f.mask, '-filter_complex',
-    `[0]scale=${f.w}:${f.h}[g];[2]format=gray,scale=${f.w}:${f.h}[m];[g][m]alphamerge[ga];[1][ga]overlay=${f.x}:${f.y}:shortest=1,format=yuv420p`,
-    '-r', '60', '-c:v', 'libx264', '-crf', '17', file]);
+    `[0]scale=${f.w}:${f.h}[g];[2]format=gray,scale=${f.w}:${f.h}[m];[g][m]alphamerge=shortest=1[ga];[1][ga]overlay=${f.x}:${f.y}:shortest=1,format=yuv420p`,
+    '-t', String(dur(clip)), '-r', '60', '-c:v', 'libx264', '-crf', '17', file]);
   return file;
 }
 
