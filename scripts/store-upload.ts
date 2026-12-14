@@ -7,7 +7,7 @@
 //   … --dry                                   # jen připraví run/fastlane/
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { chromium } from 'playwright-core';
 
 type Listing = { name: string; subtitle: string; promo: string; keywords: string; short: string; description: string };
@@ -54,8 +54,15 @@ function ios(): void {
   rmSync(join(OUT, 'ios'), { recursive: true, force: true });
   write(join(md, 'copyright.txt'), `${new Date().getFullYear()} ol1n`);
   write(join(md, 'primary_category.txt'), 'GAMES');
+  // Druhou podkategorii ASC API odmítá (invalid primarySubcategoryTwo).
   write(join(md, 'primary_first_sub_category.txt'), 'GAMES_ACTION');
-  write(join(md, 'primary_second_sub_category.txt'), 'GAMES_ARCADE');
+  // Bez údajů pro App Review deliver padá („No data“ u review detailu nové verze).
+  const review: Record<string, string> = {
+    first_name: 'Oldrich', last_name: 'Vorechovsky', email_address: 'business@olin.now', demo_required: 'false',
+    phone_number: env('ASC_REVIEW_PHONE'), // telefon je povinný; jen v .env, ne v repu
+    notes: 'Offline single-player game, no account or login. Fly with on-screen controls or a gamepad.',
+  };
+  for (const [k, v] of Object.entries(review)) write(join(md, 'review_information', `${k}.txt`), v);
   for (const [lang, [loc]] of Object.entries(LOCALES)) {
     const l = listing[lang];
     const d = join(md, loc);
@@ -74,13 +81,20 @@ function ios(): void {
     }
   }
   if (dry) return;
-  const keyJson = join(OUT, 'asc-key.json');
-  writeFileSync(keyJson, JSON.stringify({ key_id: env('ASC_KEY_ID'), issuer_id: env('ASC_ISSUER_ID'), key_filepath: env('ASC_KEY_PATH') }));
+  // Klíč jde přes JSON s obsahem .p8 (--api_key_path); deliver ho nevypisuje, na rozdíl od
+  // hodnot z Deliverfile. JSON se po běhu maže. Prázdný Deliverfile v cwd jen potlačí
+  // interaktivní dotaz na setup, který v neinteraktivním režimu spadne.
+  const keyJson = resolve(OUT, 'asc-key.json');
+  writeFileSync(keyJson, JSON.stringify({
+    key_id: env('ASC_KEY_ID'), issuer_id: env('ASC_ISSUER_ID'), key: readFileSync(env('ASC_KEY_PATH'), 'utf8'),
+  }), { mode: 0o600 });
+  const cwd = join(OUT, 'ios');
+  writeFileSync(join(cwd, 'Deliverfile'), '# parametry jdou z příkazové řádky (scripts/store-upload.ts)\n');
   try {
     execFileSync('fastlane', ['deliver', '--api_key_path', keyJson, '--app_identifier', BUNDLE, '--app_version', '1.0',
-      '--metadata_path', md, '--screenshots_path', shots, '--skip_binary_upload', 'true', '--overwrite_screenshots', 'true',
-      '--submit_for_review', 'false', '--automatic_release', 'false', '--run_precheck_before_submit', 'false',
-      '--force', 'true'], { stdio: 'inherit' });
+      '--metadata_path', resolve(md), '--screenshots_path', resolve(shots), '--skip_binary_upload', 'true',
+      '--overwrite_screenshots', 'true', '--submit_for_review', 'false', '--automatic_release', 'false',
+      '--run_precheck_before_submit', 'false', '--force', 'true'], { stdio: 'inherit', cwd });
   } finally {
     rmSync(keyJson, { force: true });
   }
