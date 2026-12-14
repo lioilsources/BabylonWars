@@ -3,11 +3,12 @@
 // Výstup layoutu pro fastlane: run/fastlane/. Build ani odeslání k review neřeší.
 //
 //   npx tsx scripts/store-upload.ts ios       # env ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_PATH
-//   npx tsx scripts/store-upload.ts android   # env PLAY_JSON_KEY
+//   npx tsx scripts/store-upload.ts android   # env PLAY_JSON_KEY, volitelně PLAY_AAB
 //   … --dry                                   # jen připraví run/fastlane/
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { chromium } from 'playwright-core';
 
 type Listing = { name: string; subtitle: string; promo: string; keywords: string; short: string; description: string };
 const listing = JSON.parse(readFileSync('media/store-listing.json', 'utf8')) as Record<string, Listing>;
@@ -85,7 +86,30 @@ function ios(): void {
   }
 }
 
-function android(): void {
+/** Play: ikona 512 z PWA ikon a feature grafika 1024×500 ze záběru biomu (bez HUDu). */
+async function playGraphics(): Promise<void> {
+  const icon = join('public', 'icons', 'icon-512.png');
+  copyFileSync(icon, join(STORE, 'play-icon.png'));
+  const clip = join('run', 'video', 'raw', 'biome-verdant-off-en.mp4');
+  if (!existsSync(clip)) throw new Error(`chybí ${clip} (npx tsx scripts/videos.ts)`);
+  const bg = join(OUT, 'feature-bg.jpg');
+  mkdirSync(OUT, { recursive: true });
+  execFileSync('ffmpeg', ['-loglevel', 'error', '-y', '-ss', '1.5', '-i', clip,
+    '-vf', 'scale=1024:500:force_original_aspect_ratio=increase,crop=1024:500', '-frames:v', '1', bg]);
+  const uri = (f: string, mime: string): string => `data:${mime};base64,${readFileSync(f).toString('base64')}`;
+  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const page = await browser.newPage({ viewport: { width: 1024, height: 500 } });
+  await page.setContent(`<body style="margin:0;width:1024px;height:500px;display:flex;align-items:center;gap:36px;
+    padding-left:72px;box-sizing:border-box;background:url(${uri(bg, 'image/jpeg')}) center/cover;
+    font:800 104px -apple-system,Helvetica,sans-serif;color:#fff;text-shadow:0 4px 18px #000a">
+    <img src="${uri(icon, 'image/png')}" style="width:180px;height:180px;image-rendering:pixelated;border-radius:36px;
+    box-shadow:0 6px 24px #0008">DoggioWars</body>`, { waitUntil: 'load' });
+  await page.screenshot({ path: join(STORE, 'play-feature.png') });
+  await browser.close();
+}
+
+async function android(): Promise<void> {
+  await playGraphics();
   const md = join(OUT, 'android', 'metadata');
   rmSync(join(OUT, 'android'), { recursive: true, force: true });
   for (const [lang, [, loc]] of Object.entries(LOCALES)) {
@@ -105,11 +129,16 @@ function android(): void {
     if (process.env.PLAY_VIDEO_URL) write(join(d, 'video.txt'), process.env.PLAY_VIDEO_URL);
   }
   if (dry) return;
+  // supply bez existujícího vydání padá („Could not find release for version code“):
+  // s PLAY_AAB nahraje build jako koncept vydání (PLAY_TRACK, výchozí internal: produkce u nové appky hlásí „Precondition check failed“) (nic se nezveřejní).
+  const aab = process.env.PLAY_AAB;
   execFileSync('fastlane', ['supply', '--json_key', env('PLAY_JSON_KEY'), '--package_name', BUNDLE,
-    '--metadata_path', md, '--skip_upload_apk', 'true', '--skip_upload_aab', 'true', '--skip_upload_changelogs', 'true'],
+    '--metadata_path', md, '--skip_upload_apk', 'true', '--skip_upload_changelogs', 'true',
+    '--track', process.env.PLAY_TRACK ?? 'internal',
+    ...(aab ? ['--aab', aab, '--release_status', 'draft'] : ['--skip_upload_aab', 'true'])],
   { stdio: 'inherit' });
 }
 
 if (platform === 'ios') ios();
-else if (platform === 'android') android();
+else if (platform === 'android') await android();
 else throw new Error('použití: store-upload.ts ios|android [--dry]');
