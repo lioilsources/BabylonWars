@@ -12,12 +12,14 @@ export interface ShipClass {
   speed: number;
   /** smí boostovat */
   boost: boolean;
+  /** cestovní rychlost s vlajkou (nosič nikdy neboostuje) */
+  carry: number;
 }
 
 export const CLASSES: Record<ShipMode, ShipClass> = {
-  sub: { hull: 160, speed: C.SUB_SPEED, boost: false },     // stavitel
-  space: { hull: 100, speed: 30, boost: false },            // ženista (úkrok a vis z flight.SPACE)
-  fighter: { hull: 70, speed: C.SPEED_MAX, boost: true },   // běžec (15–40, boost 60)
+  sub: { hull: 160, speed: C.SUB_SPEED, boost: false, carry: 15 },     // stavitel
+  space: { hull: 100, speed: 30, boost: false, carry: 22 },            // ženista (úkrok a vis z flight.SPACE)
+  fighter: { hull: 70, speed: C.SPEED_MAX, boost: true, carry: C.SPEED_MAX },   // běžec (15–40, boost 60)
 };
 
 /** trup mimo týmový zápas */

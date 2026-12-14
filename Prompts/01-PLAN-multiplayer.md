@@ -477,6 +477,10 @@ Automat vlajky v `RoomCore`, přihrávka, výběr arény ze seedu, průběh záp
 závěrečná obrazovka, zápis výsledků do D1.
 **Akceptace:** celé Obléhání 1v1 a 2v2 a CTF 3v3 bez zásahu do konzole.
 
+**Stav:** první část hotová — Obléhání (aréna ze seedu, automat vlajky
+v místnosti, přihrávka, příprava, dvě kola s výměnou stran, vítěz, HUD;
+`docs/multiplayer.md`). Zbývá CTF, body hráčů, zápis do D1, prodloužení.
+
 ### M6 — Opevnění (L)
 Pancíř (nody, textury), stavěč a pravidla stavby, vrták × pancíř, opravy,
 radar na dohled a radarová věž, operace `place` a `degrade` v logu.

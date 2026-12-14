@@ -43,6 +43,8 @@ export interface ShipState {
   maxHp: number;
   /** týmový zápas: platí třída lodi (classes.ts) */
   role: boolean;
+  /** nese vlajku: rychlost s vlajkou, bez boostu */
+  carry: boolean;
   boostMeter: number;               // 0…100 (tricks.lua)
   boostTime: number;
   iframes: number;
@@ -60,7 +62,7 @@ export function createShip(pos: Vec3, heading = 0, mode: ShipMode = 'fighter', r
     pos: vec3(pos.x, pos.y, pos.z), vel: vec3(), att: quat(), speed: mode === 'sub' ? 0 : 15, aim: vec3(),
     mode, control: 'free',
     heading, pitch: 0, roll: 0, lookH: heading, lookV: 0, stickX: 0, stickY: 0,
-    hp: hull, maxHp: hull, role, boostMeter: 50, boostTime: 0, iframes: 0, crashCooldown: 0, trick: null,
+    hp: hull, maxHp: hull, role, carry: false, boostMeter: 50, boostTime: 0, iframes: 0, crashCooldown: 0, trick: null,
     rollAccum: 0, pitchAccum: 0, calmTime: 0, thr: 0,
   };
   attFromEuler(s.att, heading, 0, 0);
@@ -295,7 +297,7 @@ export function stepSpace(s: ShipState, inp: InputFrame, dt: number): SteerOut {
 
   const thr = clamp(inp.thrust, -1, 1);
   s.thr = thr;
-  let surge = thr * (s.role ? CLASSES.space.speed : SPACE.SURGE);
+  let surge = thr * (s.carry ? CLASSES.space.carry : s.role ? CLASSES.space.speed : SPACE.SURGE);
   if (s.boostTime > 0) { s.boostTime -= dt; surge = BOOST_SPEED; }
   qaxis(tFwd, s.att, 2); qaxis(tRight, s.att, 0); qaxis(tUp, s.att, 1);
   const sway = clamp(inp.strafe, -1, 1) * SPACE.SWAY, heave = clamp(inp.vertical, -1, 1) * SPACE.HEAVE;
@@ -335,9 +337,10 @@ export function stepSub(s: ShipState, inp: InputFrame, dt: number): void {
   const fx = Math.sin(s.heading), fz = Math.cos(s.heading);
   const cp = Math.cos(s.pitch), sp = Math.sin(s.pitch);
   // dopředu po skloněné ose trupu, úkrok vodorovně kolmo na kurz, heave svisle
-  const tvx = fx * cp * thr * C.SUB_SPEED + fz * sway * C.SUB_STRAFE;
-  const tvy = sp * thr * C.SUB_SPEED + heave * C.SUB_VERT_SPEED;
-  const tvz = fz * cp * thr * C.SUB_SPEED - fx * sway * C.SUB_STRAFE;
+  const sv = s.carry ? CLASSES.sub.carry : C.SUB_SPEED;
+  const tvx = fx * cp * thr * sv + fz * sway * C.SUB_STRAFE;
+  const tvy = sp * thr * sv + heave * C.SUB_VERT_SPEED;
+  const tvz = fz * cp * thr * sv - fx * sway * C.SUB_STRAFE;
   const a = C.SUB_ACCEL * dt, v = s.vel;
   v.x += clamp(tvx - v.x, -a, a);
   v.y += clamp(tvy - v.y, -a, a);

@@ -11,6 +11,8 @@ import { Creatures, SPECIES_NAMES, type MobSample } from '../src/sim/creatures';
 import { HOME } from '../src/gen/islands';
 import { quat, vec3 } from '../src/sim/math';
 import { CLASSES } from '../src/sim/classes';
+import { ARENA, pickArena } from '../src/sim/arena';
+import { solidAtWorld } from '../src/gen/generator';
 
 const st = (x: number, y = 0, z = 0, vx = 0, vy = 0, vz = 0): NetState => {
   const s = newNetState();
@@ -520,5 +522,125 @@ describe('M4: Přestřelka (životy a zásahy v místnosti)', () => {
     a.fight();
     net.run(500, step);
     expect(of(a, 'fight')).toHaveLength(n + 1);
+  });
+});
+
+describe('M5: Obléhání (vlajka v místnosti)', () => {
+  type P = { x: number; y: number; z: number };
+  const of = <T extends RoomClient['events'][number]['type']>(c: RoomClient, type: T) =>
+    c.events.filter((e): e is Extract<RoomClient['events'][number], { type: T }> => e.type === type);
+  const lastFight = (c: RoomClient) => of(c, 'fight').at(-1)!;
+  const evs = (c: RoomClient) => of(c, 'fight').map((e) => e.ev?.k).filter(Boolean);
+
+  it('kolo: příprava, sebrání průletem, upuštění sestřelem, vrácení, donesení, výměna stran, vítěz', () => {
+    const net = new FakeNet(new Rng(51));
+    const a = net.connect('Ana'), b = net.connect('Bo');
+    // každý letí k cíli rychlostí 30 m/s
+    const pos: P[] = [{ x: 0, y: 300, z: 0 }, { x: 50, y: 300, z: 0 }];
+    const goal: P[] = [{ ...pos[0] }, { ...pos[1] }];
+    const step = (): void => {
+      [a, b].forEach((c, k) => {
+        const p = pos[k], g = goal[k], d = Math.hypot(g.x - p.x, g.y - p.y, g.z - p.z), v = 30 * 0.016;
+        if (d > v) { p.x += (g.x - p.x) / d * v; p.y += (g.y - p.y) / d * v; p.z += (g.z - p.z) / d * v; } else Object.assign(p, g);
+        // drobné kolébání: stojící hráč by místnost po IDLE_KICK_MS vyřadila
+        c.update(st(p.x, p.y + Math.sin(net.now / 400) * 0.3, p.z));
+      });
+    };
+    net.run(1500, step);
+    a.siege();
+    net.run(500, step);
+    const g0 = lastFight(b).fight!.siege!;
+    expect(g0.def).toBe(1);                                // a (tým 1) brání ostrov 1
+    const flag = g0.arena.spot[0], home = g0.arena.spot[1];
+    expect(lastFight(b).fight!.players.find((p) => p.id === b.id)!.team).toBe(2);
+    // během přípravy útočník vlajku nesebere
+    Object.assign(pos[1], { x: flag.x - 40, y: flag.y, z: flag.z }); Object.assign(goal[1], { x: flag.x + 40, y: flag.y, z: flag.z });
+    Object.assign(pos[0], { x: flag.x, y: flag.y + 60, z: flag.z }); Object.assign(goal[0], pos[0]);
+    net.run(g0.start + 3000 - net.now, step);
+    expect(evs(b)).not.toContain('take');
+    // po začátku hry (a skončené ochraně) průlet kolem vlajky ji sebere
+    net.run(g0.play + NET.PROTECT_MS + 200 - net.now, step);
+    Object.assign(pos[1], { x: flag.x - 40, y: flag.y + 2, z: flag.z }); Object.assign(goal[1], { x: flag.x + 40, y: flag.y + 2, z: flag.z });
+    net.run(4000, step);
+    expect(lastFight(a).ev).toMatchObject({ k: 'take', id: b.id });
+    expect(lastFight(a).fight!.siege!.flag).toMatchObject({ s: 1, by: b.id });
+    // obránce nosiče sestřelí: vlajka leží
+    let shots = 0;
+    net.run(3000, (now) => { step(); if (shots < 12 && now % 160 < 16) { shots++; a.hit(b.id, false); } });
+    expect(evs(a)).toContain('drop');
+    const dropped = lastFight(a).fight!.siege!.flag;
+    expect(dropped.s).toBe(2);
+    // obránce se jí dotkne: vrátí se domů
+    Object.assign(goal[0], { x: dropped.x, y: dropped.y, z: dropped.z });
+    net.run(5000, step);
+    expect(lastFight(a).ev).toMatchObject({ k: 'return', id: a.id });
+    expect(lastFight(a).fight!.siege!.flag.s).toBe(0);
+    // útočník po návratu ve vlně vlajku sebere znovu a donese ji ke své tyči
+    Object.assign(goal[0], { x: flag.x, y: flag.y + 200, z: flag.z });
+    net.run(12_000, step);
+    Object.assign(pos[1], { x: flag.x - 20, y: flag.y, z: flag.z }); Object.assign(goal[1], { x: flag.x + 20, y: flag.y, z: flag.z });
+    net.run(3000, step);
+    expect(lastFight(a).fight!.siege!.flag).toMatchObject({ s: 1, by: b.id });
+    Object.assign(goal[1], home);
+    const far = Math.hypot(home.x - flag.x, home.y - flag.y, home.z - flag.z);
+    net.run((far / 30) * 1000 + 2000, step);
+    const r1 = lastFight(a);
+    expect(r1.ev).toMatchObject({ k: 'cap', id: b.id });
+    expect(r1.fight!.siege!).toMatchObject({ round: 1, def: 2, caps: [0, 1] });
+    expect(r1.fight!.siege!.best[1]).toBeGreaterThan(0);
+    // druhé kolo bez donesení: vyhraje tým 2
+    net.run(r1.fight!.siege!.rend - net.now + NET.KEEPALIVE_MS + 500, step);
+    const end = of(a, 'end').at(-1)!;
+    expect(end.win).toBe(2);
+    expect(end.siege!.caps).toEqual([0, 1]);
+    expect(of(b, 'end')).toHaveLength(1);
+  });
+
+  it('přihrávka: odhozenou vlajku nesebere hned zase nosič, ale spoluhráč; sama se vrátí po 20 s', () => {
+    const net = new FakeNet(new Rng(52));
+    const a = net.connect('Ana'), b = net.connect('Bo'), c = net.connect('Cyd');
+    const pos: P[] = [{ x: 0, y: 300, z: 0 }, { x: 50, y: 300, z: 0 }, { x: 100, y: 300, z: 0 }];
+    const step = (): void => { [a, b, c].forEach((cl, k) => cl.update(st(pos[k].x, pos[k].y, pos[k].z))); };
+    net.run(1500, step);
+    a.siege();
+    net.run(500, step);
+    const g = lastFight(a).fight!.siege!, flag = g.arena.spot[0];
+    // a, c tým 1 (obránci); b tým 2 — v tomhle testu útočí jen b; pro přihrávku druhé kolo nepotřebujeme
+    expect(lastFight(a).fight!.players.map((p) => p.team)).toEqual([1, 2, 1]);
+    pos[0] = { x: flag.x + 300, y: flag.y, z: flag.z }; pos[2] = { x: flag.x - 300, y: flag.y, z: flag.z };
+    net.run(g.play + NET.PROTECT_MS + 200 - net.now, step);
+    // b proletí vlajkou (dva stavy po obou stranách)
+    pos[1] = { x: flag.x - 3, y: flag.y, z: flag.z };
+    net.run(200, step);
+    pos[1] = { x: flag.x + 3, y: flag.y, z: flag.z };
+    net.run(300, step);
+    expect(lastFight(a).fight!.siege!.flag.s).toBe(1);
+    b.drop();
+    net.run(300, step);
+    expect(lastFight(a).ev).toMatchObject({ k: 'pass', id: b.id });
+    // hned zpátky ji nesebere
+    pos[1] = { x: flag.x + 1, y: flag.y, z: flag.z };
+    net.run(300, step);
+    expect(lastFight(a).fight!.siege!.flag.s).toBe(2);
+    // nikdo se jí nedotkne: vrátí se sama
+    pos[1] = { x: flag.x + 200, y: flag.y, z: flag.z };
+    net.run(NET.FLAG_RETURN_MS + NET.KEEPALIVE_MS + 500, step);   // stojící klienti posílají stav jen občas
+    expect(lastFight(a).ev).toMatchObject({ k: 'return', id: 0 });
+  });
+});
+
+describe('aréna ze seedu', () => {
+  it('dva ostrovy v rozsahu, deterministicky, vlajka nad skálou', () => {
+    for (const seed of [0, 1, 42, 12345, 987654321]) {
+      const a = pickArena(seed), b = pickArena(seed);
+      expect(a).toEqual(b);
+      const d = Math.hypot(a.isl[0].x - a.isl[1].x, a.isl[0].z - a.isl[1].z);
+      expect(d).toBeGreaterThanOrEqual(ARENA.DIST_MIN);
+      expect(d).toBeLessThanOrEqual(ARENA.DIST_MAX);
+      for (const s of a.spot) {
+        expect(solidAtWorld(s.x, s.y - 1 - ARENA.FLAG_LIFT, s.z, seed)).toBe(true);
+        expect(solidAtWorld(s.x, s.y, s.z, seed)).toBe(false);
+      }
+    }
   });
 });

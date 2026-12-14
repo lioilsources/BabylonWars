@@ -12,7 +12,7 @@ import { decodeEdits, decodeMobs, decodeSnap, encodeEdit, encodeState, MSG_EDITS
 import type { EditOp } from './edits';
 import type { MobSample } from '../sim/creatures';
 import { MobTrack, Track } from './interp';
-import { NET, PROTO, type ClientMsg, type FightInfo, type FighterInfo, type RaceStart, type ServerMsg } from './protocol';
+import { NET, PROTO, type ClientMsg, type FightInfo, type FighterInfo, type FlagEvent, type SiegeInfo, type RaceStart, type ServerMsg } from './protocol';
 import type { Quat, Vec3 } from '../sim/math';
 
 export interface Transport { send(data: string | ArrayBuffer): void }
@@ -31,10 +31,10 @@ export type ClientEvent =
   | { type: 'say'; id: number; k: number }
   | { type: 'mark'; id: number; x: number; y: number; z: number }
   /** Přestřelka: celý stav (null = žádná), životy, sestřel, konec */
-  | { type: 'fight'; fight: FightInfo | null }
+  | { type: 'fight'; fight: FightInfo | null; ev?: FlagEvent }
   | { type: 'hp'; id: number; hp: number; by: number }
   | { type: 'kill'; id: number; by: number; back: number; score: [number, number] }
-  | { type: 'end'; score: [number, number]; players: FighterInfo[] };
+  | { type: 'end'; score: [number, number]; players: FighterInfo[]; siege?: SiegeInfo; win?: 0 | 1 | 2 };
 
 export interface Peer { id: number; name: string; track: Track }
 
@@ -146,10 +146,10 @@ export class RoomClient {
       case 'error': this.events.push({ type: 'error', code: m.code }); break;
       case 'say': this.events.push({ type: 'say', id: m.id, k: m.k }); break;
       case 'mark': this.events.push({ type: 'mark', id: m.id, x: m.x, y: m.y, z: m.z }); break;
-      case 'fight': this.events.push({ type: 'fight', fight: m.fight }); break;
+      case 'fight': this.events.push({ type: 'fight', fight: m.fight, ev: m.ev }); break;
       case 'hp': this.events.push({ type: 'hp', id: m.id, hp: m.hp, by: m.by }); break;
       case 'kill': this.events.push({ type: 'kill', id: m.id, by: m.by, back: m.back, score: m.score }); break;
-      case 'end': this.events.push({ type: 'end', score: m.score, players: m.players }); break;
+      case 'end': this.events.push({ type: 'end', score: m.score, players: m.players, siege: m.siege, win: m.win }); break;
     }
   }
 
@@ -227,6 +227,9 @@ export class RoomClient {
 
   /** Přestřelka: založ zápas; zásah cizí lodi (místnost ho ověří); vlastní poškození */
   fight(): void { if (this.joined) this.out({ t: 'fight' }); }
+  siege(): void { if (this.joined) this.out({ t: 'siege' }); }
+  /** nosič vlajku odhodí (přihrávka) */
+  drop(): void { if (this.joined) this.out({ t: 'drop' }); }
   hit(id: number, drill: boolean): void { if (this.joined) this.out({ t: 'hit', id, w: drill ? 1 : 0 }); }
   hurt(d: number): void { if (this.joined) this.out({ t: 'hurt', d: Math.round(d) }); }
   /** vrací false, když nejde poslat (nepřipojeno) — pošle se znovu */
