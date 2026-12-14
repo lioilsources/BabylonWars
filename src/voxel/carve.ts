@@ -1,7 +1,9 @@
 // Ničení terénu — port weapons.lua carve_capsule. Kapsle = úsečka a→b
 // nafouknutá o r (a == b → koule). Kapaliny zůstávají, co stálo na vykopaném
 // nodu a nedrží samo (kytky, tráva), zmizí s ním. Sypké nody se nesypou —
-// tekutiny ani písek v1 nesimulujeme.
+// tekutiny ani písek v1 nesimulujeme. Pancíř kopání obchází (mění ho jen
+// operace pancíře v net/edits.ts), proto kopání a stavba nezávisí na pořadí.
+import { isArmor } from './armor';
 import { AIR, NODE_DRAW, NODE_WALKABLE } from './registry';
 
 export interface NodeAccess {
@@ -34,7 +36,7 @@ export function carveCapsule(w: NodeAccess, ax: number, ay: number, az: number, 
     const ex = px - t * abx, ey = py - t * aby, ez = pz - t * abz;
     if (ex * ex + ey * ey + ez * ez > r2) continue;
     const id = w.nodeAt(x, y, z);
-    if (id === AIR || isLiquid(id)) continue;
+    if (id === AIR || isLiquid(id) || isArmor(id)) continue;
     out.batch.push(x, y, z, AIR);
     out.removed.push(x, y, z, id);
     // co leželo nahoře a nedrží samo, shoří s ním
@@ -57,7 +59,7 @@ export function carveAlong(w: NodeAccess, pts: ArrayLike<number>, r: number, out
       if (seen.has(k)) continue;
       seen.add(k);
       const id = w.nodeAt(x, y, z);
-      if (id === AIR) continue;
+      if (id === AIR || isArmor(id)) continue;
       out.batch.push(x, y, z, AIR);
       out.removed.push(x, y, z, id);
     }

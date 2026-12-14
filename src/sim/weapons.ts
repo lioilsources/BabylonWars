@@ -7,6 +7,7 @@ import { raycast, newHit, type SolidFn } from '../voxel/raycast';
 import type { ShipState } from './flight';
 import { qaxis, vec3 } from './math';
 import type { SimEvent } from './tricks';
+import { BUILD } from './build';
 
 export const WEAPON = {
   BULLET_SPEED: 120,     // m/s (3× max rychlost)
@@ -39,12 +40,17 @@ export interface Bullet {
   drill: boolean;
 }
 
-export type WeaponKind = 'gun' | 'drill';
+/** build = stavěč stavitele (M6): žádná kulka, jen událost 'build' pro hru */
+export type WeaponKind = 'gun' | 'drill' | 'build';
 
 export class Weapons {
   readonly bullets: Bullet[] = Array.from({ length: MAX_BULLETS }, () => ({ alive: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, ttl: 0, drill: false }));
   cooldown = 0;
   weapon: WeaponKind = 'gun';
+  /** nástroje, mezi kterými se přepíná (podle role; nastavuje hra) */
+  tools: readonly WeaponKind[] = ['gun', 'drill'];
+  /** zásobník plátů stavěče 0…BUILD.MAG (ubírá hra, když plát opravdu postaví) */
+  plates: number = BUILD.MAG;
   /** nádrž vrtáku 0…1 */
   drill = 1;
   private drillIdle = 0;
@@ -52,10 +58,29 @@ export class Weapons {
   private nose = vec3();
   private hit = newHit();
 
-  cycle(): WeaponKind { this.weapon = this.weapon === 'gun' ? 'drill' : 'gun'; return this.weapon; }
+  cycle(): WeaponKind {
+    const i = this.tools.indexOf(this.weapon);
+    this.weapon = this.tools[(i + 1) % this.tools.length];
+    return this.weapon;
+  }
+
+  /** Jiná sada nástrojů (role); zvolený nástroj zůstane, je-li v ní */
+  setTools(tools: readonly WeaponKind[]): void {
+    this.tools = tools;
+    if (!tools.includes(this.weapon)) this.weapon = tools[0];
+  }
 
   /** Spoušť jednou za tick: palba vybranou zbraní + nádrž vrtáku */
   trigger(firing: boolean, s: ShipState, dt: number, ev: SimEvent[]): void {
+    this.plates = Math.min(BUILD.MAG, this.plates + dt * 1000 / BUILD.REFILL_MS);
+    if (this.weapon === 'build') {
+      if (firing && this.cooldown <= 0) {
+        this.cooldown = BUILD.COOLDOWN;
+        const n = qaxis(this.nose, s.att, 2);
+        ev.push({ type: 'build', x: s.pos.x, y: s.pos.y, z: s.pos.z, dx: n.x, dy: n.y, dz: n.z });
+      }
+      firing = false;
+    }
     const drill = this.weapon === 'drill';
     if (firing && drill && this.drill > 0 && (this.drilling || this.drill >= WEAPON.DRILL_MIN)) {
       this.drilling = true;
@@ -110,5 +135,5 @@ export class Weapons {
     }
   }
 
-  clear(): void { for (const b of this.bullets) b.alive = false; this.drill = 1; this.drilling = false; }
+  clear(): void { for (const b of this.bullets) b.alive = false; this.drill = 1; this.drilling = false; this.plates = BUILD.MAG; }
 }
