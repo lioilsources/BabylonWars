@@ -15,14 +15,27 @@ import {
   bodyPos, decodeClient, decodeState, encodeEdits, FLAG_IFRAME, encodeMobs, hullOf, MODES, encodeSnap, logEntry, MSG_EDIT, MSG_STATE, newNetState, stateBody,
   type InEdit, type SnapEntry,
 } from './codec';
-import { cleanName, NET, PROTO, type ClientMsg, type FightInfo, type FighterInfo, type ServerMsg } from './protocol';
+import { cleanName, NET, PROTO, type ClientMsg, type FightInfo, type FighterInfo, type FlagEvent, type ServerMsg, type SiegeInfo } from './protocol';
+import { pickArena } from '../sim/arena';
 
 interface Fighter extends FighterInfo {
   /** do kdy je chráněný po spawnu; žetony zásahů */
   protect: number; htokens: number; hrefill: number;
 }
 
-interface Fight { at: number; end: number; score: [number, number]; f: Map<number, Fighter> }
+/** Obléhání v místnosti: kdo vlajku odhodil, nesebere ji do nopickUntil */
+interface Siege extends SiegeInfo { nopick: number; nopickUntil: number }
+
+interface Fight { at: number; end: number; score: [number, number]; f: Map<number, Fighter>; siege?: Siege }
+
+type P3 = { x: number; y: number; z: number };
+const dist3 = (a: P3, b: P3): number => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+/** vzdálenost bodu c od úsečky a–b (průlet kolem vlajky mezi dvěma stavy) */
+function segDist(a: P3, b: P3, c: P3): number {
+  const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z, l2 = dx * dx + dy * dy + dz * dz;
+  const t = l2 > 0 ? Math.max(0, Math.min(1, ((c.x - a.x) * dx + (c.y - a.y) * dy + (c.z - a.z) * dz) / l2)) : 0;
+  return Math.hypot(a.x + dx * t - c.x, a.y + dy * t - c.y, a.z + dz * t - c.z);
+}
 
 export interface RoomIO {
   send(id: number, data: string | ArrayBuffer): void;
@@ -149,9 +162,12 @@ export class RoomCore {
     if (!(t - p.t <= NET.TIME_SLACK) || p.t === -Infinity) t = Math.min(now + NET.TIME_AHEAD, Math.max(now - NET.TIME_SLACK, t));
     const body = stateBody(data);
     if (!p.body || !sameBytes(p.body, body)) p.active = now;
+    const had = p.body !== null;
+    if (had) bodyPos(p.body!, this.pa);
     p.body = body;
     p.t = t;
     this.relay(p);
+    if (had && this.fight?.siege) this.flagStep(p);
     if (mobs && p.id === this.manager) {
       const buf = encodeMobs(t, mobs);
       for (const o of this.players.values()) if (o.hello && o.id !== p.id) this.io.send(o.id, buf);
@@ -164,13 +180,13 @@ export class RoomCore {
    */
   sweep(): void {
     const now = this.now();
-    const f = this.fight;
-    if (f && now >= f.end) {
-      this.fight = null;
-      this.lastFight = now;
-      const end = JSON.stringify({ t: 'end', score: f.score, players: this.fighters(f) } satisfies ServerMsg);
-      for (const o of this.players.values()) if (o.hello) this.io.send(o.id, end);
+    const g = this.fight?.siege;
+    if (g) {
+      if (g.flag.s === 2 && now >= g.flag.until) { this.flagHome(g); this.sendFight({ k: 'return', id: 0 }); }
+      if (now >= g.rend) this.endRound(this.fight!, { k: 'round', id: 0 });
     }
+    const f = this.fight;
+    if (f && now >= f.end) this.finishFight(f);
     for (const p of [...this.players.values()]) {
       if (!p.hello || now - p.active <= NET.IDLE_KICK_MS) continue;
       this.send(p.id, { t: 'error', code: 'idle' });
@@ -182,6 +198,7 @@ export class RoomCore {
   close(id: number): void {
     const p = this.players.get(id);
     if (!p) return;
+    this.flagDrop(id, false);
     this.players.delete(id);
     this.fight?.f.delete(id);
     if (p.hello) this.broadcast({ t: 'leave', id }, id);
@@ -242,7 +259,9 @@ export class RoomCore {
     }
     if (m?.t === 'here' && p.hello) { p.active = this.now(); return; }
     if ((m?.t === 'say' || m?.t === 'mark') && p.hello) { this.signal(p, m); return; }
-    if (m?.t === 'fight' && p.hello) { this.startFight(); return; }
+    if (m?.t === 'fight' && p.hello) { this.startFight(false); return; }
+    if (m?.t === 'siege' && p.hello) { this.startFight(true); return; }
+    if (m?.t === 'drop' && p.hello) { if (this.live(p.id)) this.flagDrop(p.id, true); return; }
     if (m?.t === 'hit' && p.hello) { this.hit(p, m.id, m.w); return; }
     if (m?.t === 'hurt' && p.hello) { this.hurt(p, m.d); return; }
     if (m?.t === 'role' && p.hello) { if (Number.isInteger(m.m) && m.m >= 0 && m.m < MODES.length) p.role = m.m; return; }
@@ -265,22 +284,118 @@ export class RoomCore {
     this.broadcast({ t: 'join', id: p.id, name: p.name }, p.id);
     if (this.fight) {
       // příchozí do menšího týmu, hned do hry (s ochranou po spawnu)
-      this.enlist(this.fight, p.id, this.smaller(this.fight), Math.max(this.now(), this.fight.at));
+      const f = this.fight, team = this.smaller(f), g = f.siege;
+      this.enlist(f, p.id, team, Math.max(this.now(), g ? (team === g.def ? g.start : g.play) : f.at));
       this.sendFight();
     }
   }
 
-  /** Přestřelka: začne za FIGHT_DELAY, týmy střídavě podle pořadí příchodu */
-  private startFight(): void {
+  /** Přestřelka / Obléhání: začne za FIGHT_DELAY, týmy střídavě podle pořadí příchodu */
+  private startFight(siege: boolean): void {
     const now = this.now();
     if (this.fight || now - this.lastFight < NET.FIGHT_COOLDOWN) return;
     const at = now + NET.FIGHT_DELAY;
-    const f: Fight = { at, end: at + NET.FIGHT_MS, score: [0, 0], f: new Map() };
+    // Obléhání: horní mez konce; skončí po druhém kole (finishFight)
+    const len = siege ? 2 * (NET.SIEGE_PREP_MS + NET.SIEGE_ROUND_MS) + NET.SIEGE_SWAP_MS : NET.FIGHT_MS;
+    const f: Fight = { at, end: at + len, score: [0, 0], f: new Map() };
     let i = 0;
     for (const o of [...this.players.values()].filter((q) => q.hello).sort((a, b) => a.id - b.id))
       this.enlist(f, o.id, (i++ % 2 + 1) as 1 | 2, at);
+    if (siege) {
+      const arena = pickArena(this.seed ?? 0), sp = arena.spot[0];
+      f.siege = {
+        arena, round: 0, def: 1, start: at, play: at, rend: at,
+        flag: { s: 0, by: 0, x: sp.x, y: sp.y, z: sp.z, until: 0 },
+        caps: [0, 0], best: [-1, -1], near: [-1, -1], nopick: 0, nopickUntil: 0,
+      };
+      this.newRound(f, 0, at);
+    }
     this.fight = f;
     this.sendFight();
+  }
+
+  /** Kolo Obléhání: obránci hned, útočníci po přípravě; vlajka doma, všichni znovu do hry */
+  private newRound(f: Fight, round: 0 | 1, start: number): void {
+    const g = f.siege!;
+    g.round = round;
+    g.def = round === 0 ? 1 : 2;
+    g.start = start;
+    g.play = start + NET.SIEGE_PREP_MS;
+    g.rend = g.play + NET.SIEGE_ROUND_MS;
+    f.at = start;                       // vlny respawnu se počítají od začátku kola
+    this.flagHome(g);
+    for (const x of f.f.values()) x.back = x.team === g.def ? g.start : g.play;
+  }
+
+  /** Konec kola: po prvním výměna stran, po druhém konec zápasu */
+  private endRound(f: Fight, ev: FlagEvent): void {
+    const g = f.siege!;
+    if (g.round === 0) { this.newRound(f, 1, this.now() + NET.SIEGE_SWAP_MS); this.sendFight(ev); return; }
+    this.sendFight(ev);
+    this.finishFight(f);
+  }
+
+  private finishFight(f: Fight): void {
+    this.fight = null;
+    this.lastFight = this.now();
+    const g = f.siege;
+    const end = JSON.stringify({ t: 'end', score: f.score, players: this.fighters(f), siege: g && this.siegeInfo(g), win: g && siegeWinner(g) } satisfies ServerMsg);
+    for (const o of this.players.values()) if (o.hello) this.io.send(o.id, end);
+  }
+
+  private flagHome(g: Siege): void {
+    const sp = g.arena.spot[g.def - 1];
+    g.flag = { s: 0, by: 0, x: sp.x, y: sp.y, z: sp.z, until: 0 };
+  }
+
+  /** Vlajka po novém stavu hráče: sebrání, vrácení, donesení (jen během hry kola) */
+  private flagStep(p: Player): void {
+    const f = this.fight!, g = f.siege!, now = this.now();
+    if (now < g.play || now >= g.rend) return;
+    const x = this.live(p.id);
+    if (!x) return;
+    bodyPos(p.body!, this.pb);
+    const a = this.pa, b = this.pb, fl = g.flag;
+    if (fl.s === 1) {
+      if (fl.by !== p.id) return;
+      fl.x = b.x; fl.y = b.y; fl.z = b.z;
+      const d = dist3(b, g.arena.spot[x.team - 1]), i = x.team - 1;
+      g.near[i] = g.near[i] < 0 ? Math.round(d) : Math.min(g.near[i], Math.round(d));
+      if (d > NET.FLAG_CAP_R) return;
+      g.caps[i]++;
+      const t = now - g.play;
+      g.best[i] = g.best[i] < 0 ? t : Math.min(g.best[i], t);
+      g.near[i] = 0;
+      this.endRound(f, { k: 'cap', id: p.id });
+      return;
+    }
+    if (segDist(a, b, fl) > NET.FLAG_TAKE_R) return;
+    if (x.team !== g.def) {
+      if (fl.s === 2 && g.nopick === p.id && now < g.nopickUntil) return;
+      fl.s = 1; fl.by = p.id; fl.until = 0;
+      fl.x = b.x; fl.y = b.y; fl.z = b.z;
+      this.sendFight({ k: 'take', id: p.id });
+    } else if (fl.s === 2) {
+      this.flagHome(g);
+      this.sendFight({ k: 'return', id: p.id });
+    }
+  }
+
+  /** Nosič vlajku pustí: odhodí ji (přihrávka), byl sestřelen nebo odešel */
+  private flagDrop(id: number, pass: boolean): void {
+    const g = this.fight?.siege;
+    if (!g || g.flag.s !== 1 || g.flag.by !== id) return;
+    const now = this.now(), fl = g.flag, body = this.players.get(id)?.body;
+    if (body) { bodyPos(body, this.pb); fl.x = this.pb.x; fl.y = this.pb.y; fl.z = this.pb.z; }
+    fl.s = 2; fl.by = 0; fl.until = now + NET.FLAG_RETURN_MS;
+    g.nopick = pass ? id : 0;
+    g.nopickUntil = now + NET.FLAG_PASS_MS;
+    this.sendFight({ k: pass ? 'pass' : 'drop', id });
+  }
+
+  private siegeInfo(g: Siege): SiegeInfo {
+    const { arena, round, def, start, play, rend, flag, caps, best, near } = g;
+    return { arena, round, def, start, play, rend, flag: { ...flag }, caps: [...caps], best: [...best], near: [...near] };
   }
 
   private enlist(f: Fight, id: number, team: 1 | 2, back: number): void {
@@ -297,10 +412,10 @@ export class RoomCore {
     return [...f.f.values()].map(({ id, team, kills, deaths, hp, back }) => ({ id, team, kills, deaths, hp, back }));
   }
 
-  private sendFight(): void {
+  private sendFight(ev?: FlagEvent): void {
     const f = this.fight;
-    const info: FightInfo | null = f ? { at: f.at, end: f.end, score: f.score, players: this.fighters(f) } : null;
-    const s = JSON.stringify({ t: 'fight', fight: info } satisfies ServerMsg);
+    const info: FightInfo | null = f ? { at: f.at, end: f.end, score: f.score, players: this.fighters(f), siege: f.siege && this.siegeInfo(f.siege) } : null;
+    const s = JSON.stringify({ t: 'fight', fight: info, ev } satisfies ServerMsg);
     for (const o of this.players.values()) if (o.hello) this.io.send(o.id, s);
   }
 
@@ -350,6 +465,7 @@ export class RoomCore {
     const s = JSON.stringify({ t: 'hp', id: t.id, hp: t.hp, by: by?.id ?? 0 } satisfies ServerMsg);
     for (const o of this.players.values()) if (o.hello) this.io.send(o.id, s);
     if (t.hp > 0) return;
+    this.flagDrop(t.id, false);
     t.deaths++;
     if (by) { by.kills++; f.score[by.team - 1]++; }
     // nejbližší vlna, nejdřív WAVE_MIN_MS po sestřelu
@@ -409,4 +525,17 @@ function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
   return true;
+}
+
+/** Vítěz Obléhání: víc donesených vlajek, pak rychlejší donesení, pak blíž k cíli; 0 = remíza */
+export function siegeWinner(g: SiegeInfo): 0 | 1 | 2 {
+  const [a, b] = g.caps;
+  if (a !== b) return a > b ? 1 : 2;
+  const [ta, tb] = g.best;
+  if (ta >= 0 && tb >= 0 && ta !== tb) return ta < tb ? 1 : 2;
+  const [na, nb] = g.near;
+  if (na === nb) return 0;
+  if (na < 0) return 2;
+  if (nb < 0) return 1;
+  return na < nb ? 1 : 2;
 }

@@ -118,6 +118,14 @@ export class Sim {
     if (s.hp <= 0) this.die();
   }
 
+  /** Mimo hru bez výbuchu (Obléhání: příprava, výměna stran); návrat řídí síť */
+  hold(): void {
+    if (this.dead) return;
+    this.dead = true;
+    this.respawnTimer = Infinity;
+    if (this.race) this.race = null;
+  }
+
   /** Sestřel od místnosti: návrat řídí síť (respawn ve vlně) */
   kill(): void {
     if (this.dead) return;

@@ -5,9 +5,10 @@
 // zpožděním, které se přizpůsobí síti (INTERP_MIN…INTERP_MAX).
 // Čisté: bez DOM, WebSocketu a Babylonu — běží v prohlížeči i ve Workeru.
 import { WEAPON } from '../sim/weapons';
+import type { Arena } from '../sim/arena';
 
 /** Zvyš při každé nekompatibilní změně zpráv; starší klient dostane chybu `proto` */
-export const PROTO = 6;
+export const PROTO = 7;
 
 export const NET = {
   SEND_MS: 100,          // klient posílá stav 10× za sekundu
@@ -56,6 +57,13 @@ export const NET = {
   HIT_REFILL_MS: 100,      // …dlouhodobě nejvýš 10 za sekundu (kadence kanónu 0,15 s)
   HURT_MAX: 255,           // vlastní poškození (náraz) v jedné zprávě
   FEED: 5,                 // řádků v přehledu sestřelů
+  SIEGE_PREP_MS: 45_000,   // Obléhání (M5): obránci se 45 s chystají…
+  SIEGE_ROUND_MS: 240_000, // …útočníci mají 4 minuty na odnesení vlajky
+  SIEGE_SWAP_MS: 8_000,    // přestávka před druhým kolem (strany se prohodí)
+  FLAG_TAKE_R: 5,          // m: sebrání (i vrácení) průletem kolem vlajky
+  FLAG_CAP_R: 30,          // m: donesení k vlastní vlajkové tyči
+  FLAG_RETURN_MS: 20_000,  // upuštěná vlajka se sama vrátí domů
+  FLAG_PASS_MS: 1_000,     // kdo vlajku odhodil, nesebere ji hned zpátky
 } as const;
 
 /** Kód místnosti: 5 znaků bez zaměnitelných (0/O, 1/I/L) */
@@ -98,13 +106,37 @@ export type ClientMsg =
   | { t: 'hit'; id: number; w: number }
   | { t: 'hurt'; d: number }
   /** role = režim lodi (index do codec.MODES); místnost ji použije při dalším návratu do hry */
-  | { t: 'role'; m: number };
+  | { t: 'role'; m: number }
+  /** Obléhání: založ zápas; nosič vlajku odhodí (přihrávka) */
+  | { t: 'siege' }
+  | { t: 'drop' };
 
 /** Hráč v Přestřelce: tým, skóre a kdy se vrátí do hry (0 = žije) */
 export interface FighterInfo { id: number; team: 1 | 2; kills: number; deaths: number; hp: number; back: number }
 
 /** Stav Přestřelky: začátek, konec (čas místnosti), skóre týmů, hráči */
-export interface FightInfo { at: number; end: number; score: [number, number]; players: FighterInfo[] }
+export interface FightInfo {
+  at: number; end: number; score: [number, number]; players: FighterInfo[];
+  /** Obléhání (bez něj Přestřelka) */
+  siege?: SiegeInfo;
+}
+
+/** Vlajka: s 0 doma, 1 nese ji `by`, 2 leží (vrátí se v `until`) */
+export interface FlagInfo { s: 0 | 1 | 2; by: number; x: number; y: number; z: number; until: number }
+
+/**
+ * Obléhání: dvě kola, v každém brání jeden tým vlajku na svém ostrově.
+ * start = začátek kola (obránci ve hře), play = útočníci ve hře, rend = konec kola.
+ * caps = donesené vlajky týmů, best = nejrychlejší donesení (ms od play, −1 žádné),
+ * near = nejmenší vzdálenost vlajky od cíle útočníků (m, −1 nikdy nehnuli).
+ */
+export interface SiegeInfo {
+  arena: Arena; round: 0 | 1; def: 1 | 2; start: number; play: number; rend: number;
+  flag: FlagInfo; caps: [number, number]; best: [number, number]; near: [number, number];
+}
+
+/** Událost vlajky pro hlášky (id = hráč) */
+export type FlagEvent = { k: 'take' | 'drop' | 'pass' | 'return' | 'cap' | 'round'; id: number };
 
 export interface RaceStart { x: number; y: number; z: number; hx: number; hz: number; salt: number }
 
@@ -120,13 +152,13 @@ export type ServerMsg =
   | { t: 'say'; id: number; k: number }
   | { t: 'mark'; id: number; x: number; y: number; z: number }
   /** Přestřelka: celý stav (začátek, příchod hráče); null = žádná neběží */
-  | { t: 'fight'; fight: FightInfo | null }
+  | { t: 'fight'; fight: FightInfo | null; ev?: FlagEvent }
   /** nové životy po zásahu nebo nárazu (by = střelec, 0 = náraz) */
   | { t: 'hp'; id: number; hp: number; by: number }
   /** sestřel (by = 0: náraz); `back` = čas místnosti, kdy se vrátí (vlna) */
   | { t: 'kill'; id: number; by: number; back: number; score: [number, number] }
   /** konec Přestřelky s konečným skóre */
-  | { t: 'end'; score: [number, number]; players: FighterInfo[] }
+  | { t: 'end'; score: [number, number]; players: FighterInfo[]; siege?: SiegeInfo; win?: 0 | 1 | 2 }
   /** idle = vyřazen pro nečinnost (připojí se znovu, až se hráč pohne) */
   | { t: 'error'; code: 'proto' | 'full' | 'hello' | 'idle' };
 

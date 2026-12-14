@@ -144,6 +144,36 @@ Plán: [`Prompts/01-PLAN-multiplayer.md`](../Prompts/01-PLAN-multiplayer.md). Ta
 - **Ochrana po spawnu** se na klientu počítá od času vlny (hodiny místnosti),
   ne od chvíle, kdy si jí klient všiml — trvá stejně dlouho jako v místnosti.
 
+## Obléhání: jedna vlajka, dvě kola (M5, část 1)
+
+- **Začátek:** `/siege` nebo tlačítko „Obléhání“. Týmy jako v Přestřelce
+  (střídavě, pozdní příchozí do menšího), trup podle role, vlny respawnu,
+  zásahy kontroluje místnost stejně.
+- **Aréna** (`src/sim/arena.ts`, čistá funkce seedu, místnost ji spočítá
+  a pošle): dva ostrovy podobné velikosti 680–1 020 m od sebe, aspoň jeden
+  ostrov mezi nimi, nejblíž domovu. Vlajka stojí 3 m nad nejvyšší skálou
+  ve sloupci nad středem ostrova. Tým 1 má první ostrov, tým 2 druhý.
+- **Kolo:** v prvním brání tým 1 vlajku na svém ostrově, ve druhém tým 2.
+  Obránci jsou ve hře hned, útočníci až po 45 s přípravy (do té doby čekají
+  bez lodi). Útočníci mají 4 minuty. Mezi koly je 8 s přestávka.
+- **Vlajka** (automat v `RoomCore`, posílá se ve zprávě `fight` s událostí):
+  - útočník ji sebere průletem do 5 m (místnost měří úsečku mezi dvěma
+    stavy, takže ji neprolétne ani rychlá stíhačka);
+  - donese ji do 30 m od vlastní tyče → bod a konec kola;
+  - sestřelený nosič ji upustí; vrátí ji dotek obránce, nebo sama po 20 s;
+  - **přihrávka:** `X`, `/drop` nebo tlačítko ⚑ — vlajka padne na místě
+    a odhazující ji 1 s nesebere, spoluhráč ano.
+- **Nosič** letí rychlostí s vlajkou (ponorka 15, 6DoF 22, stíhačka 40) a
+  neboostuje (`CLASSES[...].carry`).
+- **Vítěz:** víc donesených vlajek; při shodě rychlejší donesení (od začátku
+  hry kola), pak nejmenší vzdálenost, na kterou se vlajka dostala k cíli.
+- **HUD:** lišta „vlajky modří : červení · Kolo 1/2 · BRÁNÍTE/ÚTOČÍTE ·
+  příprava nebo zbývající čas“, značka VLAJKA (u nosiče jeho loď), značka
+  CÍL pro útočníky, vlajka na radaru, hlášky vlajky v přehledu vlevo,
+  na konci tabulka s vlajkami a nejlepšími časy.
+- Zbývá (část 2): CTF, body hráčů (§8), nejlepší stavitel/ženista/běžec,
+  zápis výsledků do D1, prodloužení při remíze.
+
 ## První nasazení (ruční kroky v účtu)
 
 1. Účet Cloudflare (free plán stačí). V dashboardu **Workers & Pages** jednou

@@ -4,7 +4,7 @@
 // a dožene log úprav světa.
 import { FLAG_BOOST, FLAG_DEAD, FLAG_DRILL, FLAG_FIRE, FLAG_IFRAME, hullOf, MODES, newNetState } from '../../net/codec';
 import type { EditOp } from '../../net/edits';
-import { NET, parseRoomCode, roomCode, type FightInfo, type FighterInfo, type RaceStart } from '../../net/protocol';
+import { NET, parseRoomCode, roomCode, type FightInfo, type FighterInfo, type FlagEvent, type RaceStart, type SiegeInfo } from '../../net/protocol';
 import { formatTime } from '../../sim/race';
 import type { MobSample } from '../../sim/creatures';
 import { RoomClient } from '../../net/room-client';
@@ -39,21 +39,23 @@ export interface NetHost {
   feed(k: FeedLine, pos: { x: number; y: number; z: number } | null): void;
   /** místnost potvrdila můj zásah */
   hitConfirmed(): void;
-  /** konec Přestřelky: konečné skóre a tabulka */
-  fightOver(score: [number, number], rows: BoardRow[]): void;
+  /** konec zápasu: konečné skóre a tabulka; Obléhání i vlajky a vítěz */
+  fightOver(score: [number, number], rows: BoardRow[], siege?: SiegeInfo, win?: 0 | 1 | 2): void;
+  /** Obléhání: událost vlajky (jméno hráče, jeho tým, jsem to já) */
+  flagEvent(k: FlagEvent['k'], name: string, team: Team, me: boolean): void;
 }
 
 export interface FeedLine { by: string; byTeam: Team; victim: string; victimTeam: Team; mine: boolean; me: boolean }
 export interface BoardRow { name: string; team: 1 | 2; kills: number; deaths: number; me: boolean }
 
 /** Přestřelka, jak ji klient zná (z místnosti, doplňovaná sestřely) */
-export interface FightState { at: number; end: number; score: [number, number]; players: Map<number, FighterInfo> }
+export interface FightState { at: number; end: number; score: [number, number]; players: Map<number, FighterInfo>; siege?: SiegeInfo }
 
 /** kolik cizích úprav vykopat za snímek (dohánění logu nezamrzne hru) */
 const EDITS_PER_FRAME = 200;
 
 export type NetMsg = 'joining' | 'online' | 'joined' | 'left' | 'lost' | 'retry' | 'failed' | 'proto' | 'full' | 'off'
-  | 'race' | 'raceGo' | 'result' | 'idle' | 'notInRoom' | 'fight' | 'fightJoin' | 'fightGo' | 'fightBusy';
+  | 'race' | 'raceGo' | 'result' | 'idle' | 'notInRoom' | 'fight' | 'fightJoin' | 'fightGo' | 'fightBusy' | 'siege' | 'siegeJoin';
 
 const NET_RACE_S = NET.RACE_DELAY / 1000;
 const RETRIES = [1000, 2000, 4000, 8000, 15000];
@@ -185,6 +187,38 @@ export class NetSession {
     c.fight();
   }
 
+  /** /siege: Obléhání pro místnost */
+  startSiege(): void {
+    const c = this.client;
+    if (this.status !== 'online' || !c) { this.host.say('notInRoom'); return; }
+    if (this.fight) { this.host.say('fightBusy'); return; }
+    c.siege();
+  }
+
+  /** nesu vlajku (podle posledního stavu z místnosti) */
+  get carrying(): boolean {
+    const g = this.fight?.siege, c = this.client;
+    return !!g && !!c && g.flag.s === 1 && g.flag.by === c.id;
+  }
+
+  /** Přihrávka: odhoď vlajku (sebere ji spoluhráč) */
+  dropFlag(): void { if (this.carrying) this.client?.drop(); }
+
+  /** Kde je vlajka teď: u nosiče (moje loď nebo interpolovaná cizí), jinak z místnosti */
+  flagPos(out: { x: number; y: number; z: number }): boolean {
+    const g = this.fight?.siege, c = this.client;
+    if (!g || !c) return false;
+    const f = g.flag;
+    let p: { x: number; y: number; z: number } = f;
+    if (f.s === 1) {
+      const m = this.host.match;
+      if (f.by === c.id) p = m.local.ship.pos;
+      else { const sid = this.shipOf.get(f.by), sh = sid !== undefined ? m.ships.get(sid) : undefined; if (sh) p = sh.sim.ship.pos; }
+    }
+    out.x = p.x; out.y = p.y; out.z = p.z;
+    return true;
+  }
+
   /** Můj zásah cizí lodi (id lodi v Matchi); rozhodne místnost */
   hit(shipId: number, drill: boolean): void {
     if (!this.fight || !this.client) return;
@@ -216,11 +250,11 @@ export class NetSession {
     return !!f && !!c && c.roomNow >= f.at && c.roomNow < f.end;
   }
 
-  private setFight(info: FightInfo | null): void {
+  private setFight(info: FightInfo | null, ev?: FlagEvent): void {
     if (!info) { this.clearFight(); return; }
     const c = this.client!;
     const fresh = !this.fight;
-    this.fight = { at: info.at, end: info.end, score: info.score, players: new Map(info.players.map((p) => [p.id, { ...p }])) };
+    this.fight = { at: info.at, end: info.end, score: info.score, players: new Map(info.players.map((p) => [p.id, { ...p }])), siege: info.siege };
     const m = this.host.match;
     m.pvp = true;
     m.local.roomHp = true;
@@ -229,11 +263,15 @@ export class NetSession {
       if (p.id === c.id) m.localShip.team = p.team;
       else { const sid = this.shipOf.get(p.id); const sh = sid !== undefined ? m.ships.get(sid) : undefined; if (sh) sh.team = p.team; }
     }
+    const me = this.fight.players.get(c.id);
     if (fresh) {
       this.fightGo = c.roomNow >= info.at;
-      const me = this.fight.players.get(c.id);
-      this.host.say(this.fightGo ? 'fightJoin' : 'fight', Math.max(0, Math.round((info.at - c.roomNow) / 1000)), me?.team === 2 ? 2 : 1);
+      const key = info.siege ? (this.fightGo ? 'siegeJoin' : 'siege') : this.fightGo ? 'fightJoin' : 'fight';
+      this.host.say(key, Math.max(0, Math.round((info.at - c.roomNow) / 1000)), me?.team === 2 ? 2 : 1);
     }
+    // Obléhání: kdo teď nemá být ve hře (příprava útočníků, výměna stran), čeká bez výbuchu
+    if (info.siege && me?.back && me.back > c.roomNow) m.local.hold();
+    if (ev) this.host.flagEvent(ev.k, ev.id ? this.nameOf(ev.id) : '', this.teamOf(ev.id), ev.id === c.id);
   }
 
   private clearFight(): void {
@@ -243,6 +281,7 @@ export class NetSession {
     m.pvp = false;
     m.local.roomHp = false;
     m.local.setRole(false);
+    m.local.ship.carry = false;
     // mrtvý bez vlny: obyčejný respawn za chvíli
     if (m.local.dead) m.local.respawnTimer = 1;
     for (const sh of m.ships.values()) if (sh.remote || sh.id === m.localId) sh.team = 1;
@@ -257,6 +296,10 @@ export class NetSession {
     const now = c.roomNow;
     // konec zápasu se ztratil (výpadek): po 5 s navíc ho ukonči sám
     if (now >= f.end + 5000) { this.clearFight(); return; }
+    // nosič vlajky: rychlost s vlajkou, bez boostu
+    const ship = this.host.match.local.ship, carry = this.carrying;
+    if (carry && !ship.carry) ship.boostTime = 0;
+    ship.carry = carry;
     if (!this.fightGo && now >= f.at) { this.fightGo = true; this.host.say('fightGo'); }
     const me = f.players.get(c.id);
     if (!me || !me.back || now < me.back) return;
@@ -320,7 +363,7 @@ export class NetSession {
       } else if (e.type === 'mark') {
         this.host.marked(e.id, this.nameOf(e.id), e.x, e.y, e.z);
       } else if (e.type === 'fight') {
-        this.setFight(e.fight);
+        this.setFight(e.fight, e.ev);
       } else if (e.type === 'hp') {
         const p = this.fight?.players.get(e.id);
         if (p) p.hp = e.hp;
@@ -345,7 +388,7 @@ export class NetSession {
           mine: e.by === c.id, me: e.id === c.id,
         }, pos);
       } else if (e.type === 'end') {
-        this.host.fightOver(e.score, this.board(e.players));
+        this.host.fightOver(e.score, this.board(e.players), e.siege, e.win);
         this.clearFight();
       } else if (e.type === 'error' && e.code === 'idle') {
         // řeší zavření spojení (4001)
