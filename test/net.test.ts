@@ -2,9 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { Clock } from '../src/net/clock';
 import { decodeSnap, decodeState, encodeSnap, encodeState, newNetState, STATE_SIZE, type NetState } from '../src/net/codec';
 import { Track } from '../src/net/interp';
-import { NET, parseRoomCode, PROTO, roomCode } from '../src/net/protocol';
+import { NET, parseRoomCode, PROTO, PTS, roomCode } from '../src/net/protocol';
 import { RoomClient } from '../src/net/room-client';
-import { RoomCore } from '../src/net/room-core';
+import { RoomCore, type MatchResult } from '../src/net/room-core';
+import { hmacKey, signId, verifyId } from '../src/net/identity';
 import { Rng } from '../src/gen/features';
 import { decodeClient, decodeMobs, encodeMobs } from '../src/net/codec';
 import { Creatures, SPECIES_NAMES, type MobSample } from '../src/sim/creatures';
@@ -122,6 +123,7 @@ class FakeNet {
   readonly room: RoomCore;
   private conns = new Map<number, { client: RoomClient; upLast: number; downLast: number }>();
   closed: number[] = [];
+  results: MatchResult[] = [];
 
   constructor(private rng: Rng, private lat = [40, 120]) {
     this.room = new RoomCore({
@@ -130,6 +132,7 @@ class FakeNet {
         if (c) c.downLast = this.later(c.downLast, () => c.client.receive(d));
       },
       close: (id) => { this.closed.push(id); this.conns.delete(id); },
+      result: (r) => { this.results.push(r); },
     }, () => this.now);
   }
 
@@ -139,7 +142,7 @@ class FakeNet {
     return at;
   }
 
-  connect(name: string, proto = PROTO): RoomClient {
+  connect(name: string, proto = PROTO, ident: RoomClient['ident'] = null): RoomClient {
     const id = this.room.open();
     const conn = { client: null as unknown as RoomClient, upLast: 0, downLast: 0 };
     conn.client = new RoomClient({
@@ -149,6 +152,7 @@ class FakeNet {
       },
     }, name, () => this.now);
     this.conns.set(id, conn);
+    conn.client.ident = ident;
     conn.client.opened();
     return conn.client;
   }
@@ -549,7 +553,7 @@ describe('M5: Obléhání (vlajka v místnosti)', () => {
     net.run(1500, step);
     a.siege();
     net.run(500, step);
-    const g0 = lastFight(b).fight!.siege!;
+    const g0 = lastFight(b).fight!.game!;
     expect(g0.def).toBe(1);                                // a (tým 1) brání ostrov 1
     const flag = g0.arena.spot[0], home = g0.arena.spot[1];
     expect(lastFight(b).fight!.players.find((p) => p.id === b.id)!.team).toBe(2);
@@ -563,37 +567,46 @@ describe('M5: Obléhání (vlajka v místnosti)', () => {
     Object.assign(pos[1], { x: flag.x - 40, y: flag.y + 2, z: flag.z }); Object.assign(goal[1], { x: flag.x + 40, y: flag.y + 2, z: flag.z });
     net.run(4000, step);
     expect(lastFight(a).ev).toMatchObject({ k: 'take', id: b.id });
-    expect(lastFight(a).fight!.siege!.flag).toMatchObject({ s: 1, by: b.id });
+    expect(lastFight(a).fight!.game!.flags[0]).toMatchObject({ s: 1, by: b.id });
     // obránce nosiče sestřelí: vlajka leží
     let shots = 0;
     net.run(3000, (now) => { step(); if (shots < 12 && now % 160 < 16) { shots++; a.hit(b.id, false); } });
     expect(evs(a)).toContain('drop');
-    const dropped = lastFight(a).fight!.siege!.flag;
+    const dropped = lastFight(a).fight!.game!.flags[0];
     expect(dropped.s).toBe(2);
     // obránce se jí dotkne: vrátí se domů
     Object.assign(goal[0], { x: dropped.x, y: dropped.y, z: dropped.z });
     net.run(5000, step);
     expect(lastFight(a).ev).toMatchObject({ k: 'return', id: a.id });
-    expect(lastFight(a).fight!.siege!.flag.s).toBe(0);
+    expect(lastFight(a).fight!.game!.flags[0].s).toBe(0);
     // útočník po návratu ve vlně vlajku sebere znovu a donese ji ke své tyči
     Object.assign(goal[0], { x: flag.x, y: flag.y + 200, z: flag.z });
     net.run(12_000, step);
     Object.assign(pos[1], { x: flag.x - 20, y: flag.y, z: flag.z }); Object.assign(goal[1], { x: flag.x + 20, y: flag.y, z: flag.z });
     net.run(3000, step);
-    expect(lastFight(a).fight!.siege!.flag).toMatchObject({ s: 1, by: b.id });
+    expect(lastFight(a).fight!.game!.flags[0]).toMatchObject({ s: 1, by: b.id });
     Object.assign(goal[1], home);
     const far = Math.hypot(home.x - flag.x, home.y - flag.y, home.z - flag.z);
     net.run((far / 30) * 1000 + 2000, step);
     const r1 = lastFight(a);
     expect(r1.ev).toMatchObject({ k: 'cap', id: b.id });
-    expect(r1.fight!.siege!).toMatchObject({ round: 1, def: 2, caps: [0, 1] });
-    expect(r1.fight!.siege!.best[1]).toBeGreaterThan(0);
+    expect(r1.fight!.game!).toMatchObject({ round: 1, def: 2, caps: [0, 1] });
+    expect(r1.fight!.game!.best[1]).toBeGreaterThan(0);
     // druhé kolo bez donesení: vyhraje tým 2
-    net.run(r1.fight!.siege!.rend - net.now + NET.KEEPALIVE_MS + 500, step);
+    net.run(r1.fight!.game!.rend - net.now + NET.KEEPALIVE_MS + 500, step);
     const end = of(a, 'end').at(-1)!;
     expect(end.win).toBe(2);
-    expect(end.siege!.caps).toEqual([0, 1]);
+    expect(end.game!.caps).toEqual([0, 1]);
     expect(of(b, 'end')).toHaveLength(1);
+    // body (§8): b dvakrát sebral a jednou donesl; a sestřelil nosiče u vlastní vlajky a vrátil ji
+    const pb = end.players.find((p) => p.id === b.id)!, pa = end.players.find((p) => p.id === a.id)!;
+    expect(pb).toMatchObject({ caps: 1 });
+    expect(pb.pts).toBe(2 * PTS.TAKE + PTS.CAP);
+    expect(pa.pts).toBeGreaterThanOrEqual(PTS.KILL_CARRIER + PTS.KILL_NEAR_FLAG + PTS.RETURN);
+    // oba hrají stíhačku (role 1): nejlepší běžec je b
+    expect(end.best).toEqual([0, b.id, 0]);
+    // bez identity se nic nezapisuje
+    expect(net.results).toHaveLength(0);
   });
 
   it('přihrávka: odhozenou vlajku nesebere hned zase nosič, ale spoluhráč; sama se vrátí po 20 s', () => {
@@ -604,7 +617,7 @@ describe('M5: Obléhání (vlajka v místnosti)', () => {
     net.run(1500, step);
     a.siege();
     net.run(500, step);
-    const g = lastFight(a).fight!.siege!, flag = g.arena.spot[0];
+    const g = lastFight(a).fight!.game!, flag = g.arena.spot[0];
     // a, c tým 1 (obránci); b tým 2 — v tomhle testu útočí jen b; pro přihrávku druhé kolo nepotřebujeme
     expect(lastFight(a).fight!.players.map((p) => p.team)).toEqual([1, 2, 1]);
     pos[0] = { x: flag.x + 300, y: flag.y, z: flag.z }; pos[2] = { x: flag.x - 300, y: flag.y, z: flag.z };
@@ -614,18 +627,136 @@ describe('M5: Obléhání (vlajka v místnosti)', () => {
     net.run(200, step);
     pos[1] = { x: flag.x + 3, y: flag.y, z: flag.z };
     net.run(300, step);
-    expect(lastFight(a).fight!.siege!.flag.s).toBe(1);
+    expect(lastFight(a).fight!.game!.flags[0].s).toBe(1);
     b.drop();
     net.run(300, step);
     expect(lastFight(a).ev).toMatchObject({ k: 'pass', id: b.id });
     // hned zpátky ji nesebere
     pos[1] = { x: flag.x + 1, y: flag.y, z: flag.z };
     net.run(300, step);
-    expect(lastFight(a).fight!.siege!.flag.s).toBe(2);
+    expect(lastFight(a).fight!.game!.flags[0].s).toBe(2);
     // nikdo se jí nedotkne: vrátí se sama
     pos[1] = { x: flag.x + 200, y: flag.y, z: flag.z };
     net.run(NET.FLAG_RETURN_MS + NET.KEEPALIVE_MS + 500, step);   // stojící klienti posílají stav jen občas
     expect(lastFight(a).ev).toMatchObject({ k: 'return', id: 0 });
+  });
+});
+
+describe('M5: CTF, body a výsledek zápasu', () => {
+  type P = { x: number; y: number; z: number };
+  const of = <T extends RoomClient['events'][number]['type']>(c: RoomClient, type: T) =>
+    c.events.filter((e): e is Extract<RoomClient['events'][number], { type: T }> => e.type === type);
+  const lastFight = (c: RoomClient) => of(c, 'fight').at(-1)!;
+  /** klienti letí k cílům rychlostí v (m/s) a lehce se kolébají (jinak je místnost vyřadí) */
+  const flyer = (net: FakeNet, cl: RoomClient[], pos: P[], v: number) => {
+    const goal = pos.map((p) => ({ ...p }));
+    const step = (): void => {
+      cl.forEach((c, k) => {
+        const p = pos[k], g = goal[k], d = Math.hypot(g.x - p.x, g.y - p.y, g.z - p.z), dv = v * 0.016;
+        if (d > dv) { p.x += (g.x - p.x) / d * dv; p.y += (g.y - p.y) / d * dv; p.z += (g.z - p.z) / d * dv; } else Object.assign(p, g);
+        c.update(st(p.x, p.y + Math.sin(net.now / 400) * 0.3, p.z));
+      });
+    };
+    return { goal, step };
+  };
+
+  it('dvě vlajky; bod platí, i když vlastní vlajka není doma; přihrávka a asistence; do 3 bodů; zápis výsledku', async () => {
+    const net = new FakeNet(new Rng(61));
+    const key = await hmacKey(new Uint8Array(32).fill(7));
+    const id = async (pid: string) => ({ pid, tok: await signId(key, pid) });
+    const pidB = '00000000-0000-4000-8000-00000000000b', pidD = '00000000-0000-4000-8000-00000000000d';
+    // a bez identity, c s podvrženým tokenem (místnost ho jen předá, ověří lobby)
+    const a = net.connect('Ana'), b = net.connect('Bo', PROTO, await id(pidB));
+    const c = net.connect('Cyd', PROTO, { pid: '00000000-0000-4000-8000-00000000000c', tok: 'AAAA' }), d = net.connect('Dan', PROTO, await id(pidD));
+    const pos: P[] = [0, 1, 2, 3].map((k) => ({ x: k * 40, y: 600, z: 0 }));
+    const { goal, step } = flyer(net, [a, b, c, d], pos, 120);
+    net.run(1500, step);
+    d.ctf();
+    net.run(500, step);
+    const f0 = lastFight(a).fight!, g0 = f0.game!;
+    expect(g0).toMatchObject({ mode: 'ctf', def: 0, ot: false });
+    expect(g0.flags.map((f) => f.team)).toEqual([1, 2]);
+    expect(f0.players.map((p) => p.team)).toEqual([1, 2, 1, 2]);
+    const [S1, S2] = g0.arena.spot;
+    const up = (p: P, h: number): P => ({ x: p.x, y: p.y + h, z: p.z });
+    const fly = (k: number, p: P): void => { Object.assign(goal[k], p); };
+    const arrive = (k: number, extra = 500): void => {
+      const dd = Math.hypot(goal[k].x - pos[k].x, goal[k].y - pos[k].y, goal[k].z - pos[k].z);
+      net.run((dd / 120) * 1000 + extra, step);
+    };
+    // rozestavění: a, c nad vlastní vlajkou (mimo dosah), b, d nad soupeřovou
+    Object.assign(pos[0], up(S2, 40)); Object.assign(pos[2], up(S1, 150));
+    Object.assign(pos[1], up(S1, 40)); Object.assign(pos[3], up(S2, 150));
+    goal.forEach((g, k) => Object.assign(g, pos[k]));
+    net.run(f0.at + NET.PROTECT_MS + 300 - net.now, step);
+    // a sebere vlajku týmu 2 a drží ji vysoko nad svou tyčí (mimo dosah donesení)
+    fly(0, up(S2, -40)); arrive(0);
+    expect(lastFight(a).fight!.game!.flags[1]).toMatchObject({ s: 1, by: a.id });
+    fly(0, up(S1, 150)); arrive(0);
+    // b sebere vlajku týmu 1, uprostřed cesty ji přihraje d
+    fly(1, up(S1, -40)); arrive(1);
+    expect(lastFight(a).fight!.game!.flags[0]).toMatchObject({ s: 1, by: b.id });
+    const mid = { x: (S1.x + S2.x) / 2, y: S1.y + 200, z: (S1.z + S2.z) / 2 };
+    fly(1, mid); fly(3, up(mid, 60)); arrive(1, 1500);
+    b.drop();
+    net.run(400, step);
+    const lying = lastFight(a).fight!.game!.flags[0];
+    expect(lying.s).toBe(2);
+    fly(3, up(lying, -30)); arrive(3);
+    expect(lastFight(a).fight!.game!.flags[0]).toMatchObject({ s: 1, by: d.id });
+    // d donese, i když vlajka týmu 2 není doma (nese ji a)
+    fly(3, S2); arrive(3);
+    const f1 = lastFight(a);
+    expect(f1.ev).toMatchObject({ k: 'cap', id: d.id, f: 1 });
+    expect(f1.fight!.game!.caps).toEqual([0, 1]);
+    expect(f1.fight!.game!.flags[0].s).toBe(0);
+    expect(f1.fight!.game!.flags[1]).toMatchObject({ s: 1, by: a.id });
+    // d ještě dvakrát: třetí bod ukončí zápas
+    for (let i = 0; i < 2; i++) { fly(3, up(S1, 30)); arrive(3); fly(3, up(S1, -30)); arrive(3); fly(3, S2); arrive(3); }
+    const end = of(a, 'end').at(-1)!;
+    expect(end).toMatchObject({ win: 2 });
+    expect(end.game!.caps).toEqual([0, 3]);
+    const pts = (cl: RoomClient) => end.players.find((p) => p.id === cl.id)!;
+    expect(pts(b).pts).toBe(PTS.TAKE + PTS.ASSIST + PTS.PASS);
+    expect(pts(d)).toMatchObject({ caps: 3, pts: 3 * (PTS.TAKE + PTS.CAP) });
+    expect(pts(a).pts).toBe(PTS.TAKE);
+    // výsledek pro D1: jen hráči s identitou, token ověří lobby
+    expect(net.results).toHaveLength(1);
+    const r = net.results[0];
+    expect(r).toMatchObject({ mode: 'ctf', players: 4, score: [0, 3] });
+    expect(r.rows.map((x) => x.nick).sort()).toEqual(['Bo', 'Cyd', 'Dan']);
+    const ok = await Promise.all(r.rows.map((x) => verifyId(key, x.pid, x.tok)));
+    expect(r.rows.filter((_, i) => ok[i]).map((x) => x.nick).sort()).toEqual(['Bo', 'Dan']);
+  });
+
+  it('remíza v čase: prodloužení 2 min, pak remíza', () => {
+    const net = new FakeNet(new Rng(62));
+    const a = net.connect('Ana'), b = net.connect('Bo');
+    const pos: P[] = [{ x: 0, y: 600, z: 0 }, { x: 40, y: 600, z: 0 }];
+    const { step } = flyer(net, [a, b], pos, 0);
+    net.run(1500, step);
+    a.ctf();
+    net.run(500, step);
+    const g = lastFight(a).fight!.game!;
+    net.run(g.rend - net.now + 500, step);
+    expect(lastFight(a).ev).toMatchObject({ k: 'ot' });
+    expect(lastFight(a).fight!.game!).toMatchObject({ ot: true, rend: g.rend + NET.OT_MS });
+    expect(of(a, 'end')).toHaveLength(0);
+    net.run(NET.OT_MS + 500, step);
+    expect(of(a, 'end').at(-1)).toMatchObject({ win: 0 });
+  });
+});
+
+describe('identita hráče', () => {
+  it('token patří jen k id, které podepsal tenhle klíč', async () => {
+    const k1 = await hmacKey(new Uint8Array(32).fill(1)), k2 = await hmacKey(new Uint8Array(32).fill(2));
+    const pid = crypto.randomUUID(), tok = await signId(k1, pid);
+    expect(await verifyId(k1, pid, tok)).toBe(true);
+    expect(await verifyId(k2, pid, tok)).toBe(false);
+    expect(await verifyId(k1, crypto.randomUUID(), tok)).toBe(false);
+    expect(await verifyId(k1, pid, tok.slice(0, -2) + (tok.endsWith('A') ? 'BB' : 'AA'))).toBe(false);
+    expect(await verifyId(k1, 'ne-uuid', tok)).toBe(false);
+    expect(await verifyId(k1, pid, '!!')).toBe(false);
   });
 });
 

@@ -4,7 +4,7 @@
 // a dožene log úprav světa.
 import { FLAG_BOOST, FLAG_DEAD, FLAG_DRILL, FLAG_FIRE, FLAG_IFRAME, hullOf, MODES, newNetState } from '../../net/codec';
 import type { EditOp } from '../../net/edits';
-import { NET, parseRoomCode, roomCode, type FightInfo, type FighterInfo, type FlagEvent, type RaceStart, type SiegeInfo } from '../../net/protocol';
+import { NET, parseRoomCode, roomCode, type FightInfo, type FighterInfo, type FlagEvent, type FlagGame, type FlagInfo, type RaceStart } from '../../net/protocol';
 import { formatTime } from '../../sim/race';
 import type { MobSample } from '../../sim/creatures';
 import { RoomClient } from '../../net/room-client';
@@ -39,23 +39,23 @@ export interface NetHost {
   feed(k: FeedLine, pos: { x: number; y: number; z: number } | null): void;
   /** místnost potvrdila můj zásah */
   hitConfirmed(): void;
-  /** konec zápasu: konečné skóre a tabulka; Obléhání i vlajky a vítěz */
-  fightOver(score: [number, number], rows: BoardRow[], siege?: SiegeInfo, win?: 0 | 1 | 2): void;
-  /** Obléhání: událost vlajky (jméno hráče, jeho tým, jsem to já) */
-  flagEvent(k: FlagEvent['k'], name: string, team: Team, me: boolean): void;
+  /** konec zápasu: konečné skóre a tabulka; o vlajku i stav hry a vítěz; best = jména nejlepších podle role (MODES) */
+  fightOver(score: [number, number], rows: BoardRow[], game?: FlagGame, win?: 0 | 1 | 2, best?: string[]): void;
+  /** Obléhání / CTF: událost vlajky (jméno hráče, jeho tým, jsem to já, čí vlajka) */
+  flagEvent(k: FlagEvent['k'], name: string, team: Team, me: boolean, flag: Team): void;
 }
 
 export interface FeedLine { by: string; byTeam: Team; victim: string; victimTeam: Team; mine: boolean; me: boolean }
-export interface BoardRow { name: string; team: 1 | 2; kills: number; deaths: number; me: boolean }
+export interface BoardRow { name: string; team: 1 | 2; kills: number; deaths: number; pts: number; caps: number; me: boolean }
 
 /** Přestřelka, jak ji klient zná (z místnosti, doplňovaná sestřely) */
-export interface FightState { at: number; end: number; score: [number, number]; players: Map<number, FighterInfo>; siege?: SiegeInfo }
+export interface FightState { at: number; end: number; score: [number, number]; players: Map<number, FighterInfo>; game?: FlagGame }
 
 /** kolik cizích úprav vykopat za snímek (dohánění logu nezamrzne hru) */
 const EDITS_PER_FRAME = 200;
 
 export type NetMsg = 'joining' | 'online' | 'joined' | 'left' | 'lost' | 'retry' | 'failed' | 'proto' | 'full' | 'off'
-  | 'race' | 'raceGo' | 'result' | 'idle' | 'notInRoom' | 'fight' | 'fightJoin' | 'fightGo' | 'fightBusy' | 'siege' | 'siegeJoin';
+  | 'race' | 'raceGo' | 'result' | 'idle' | 'notInRoom' | 'fight' | 'fightJoin' | 'fightGo' | 'fightBusy' | 'siege' | 'siegeJoin' | 'ctf' | 'ctfJoin';
 
 const NET_RACE_S = NET.RACE_DELAY / 1000;
 const RETRIES = [1000, 2000, 4000, 8000, 15000];
@@ -80,6 +80,8 @@ export class NetSession {
   /** zvolená role pro příští návrat do hry (index do MODES) a komu už odešla */
   private role = 1;
   private roleSent: { c: RoomClient | null; m: number } = { c: null, m: -1 };
+  /** identita pro výsledky v D1 (lobby.identity); posílá se v hello */
+  ident: { pid: string; tok: string } | null = null;
 
   constructor(private url: string, private name: string, private host: NetHost) {}
 
@@ -122,6 +124,7 @@ export class NetSession {
     // po výpadku: log a nepotvrzené úpravy jedou dál
     if (this.client) client.adopt(this.client);
     client.pub = this.pub;
+    client.ident = this.ident;
     this.ws = ws;
     this.client = client;
     ws.onopen = () => client.opened();
@@ -187,28 +190,31 @@ export class NetSession {
     c.fight();
   }
 
-  /** /siege: Obléhání pro místnost */
-  startSiege(): void {
+  /** /siege a /ctf: zápas o vlajku pro místnost */
+  startSiege(): void { this.startFlag('siege'); }
+
+  startCtf(): void { this.startFlag('ctf'); }
+
+  private startFlag(mode: 'siege' | 'ctf'): void {
     const c = this.client;
     if (this.status !== 'online' || !c) { this.host.say('notInRoom'); return; }
     if (this.fight) { this.host.say('fightBusy'); return; }
-    c.siege();
+    if (mode === 'ctf') c.ctf(); else c.siege();
   }
 
   /** nesu vlajku (podle posledního stavu z místnosti) */
   get carrying(): boolean {
-    const g = this.fight?.siege, c = this.client;
-    return !!g && !!c && g.flag.s === 1 && g.flag.by === c.id;
+    const g = this.fight?.game, c = this.client;
+    return !!g && !!c && g.flags.some((f) => f.s === 1 && f.by === c.id);
   }
 
   /** Přihrávka: odhoď vlajku (sebere ji spoluhráč) */
   dropFlag(): void { if (this.carrying) this.client?.drop(); }
 
   /** Kde je vlajka teď: u nosiče (moje loď nebo interpolovaná cizí), jinak z místnosti */
-  flagPos(out: { x: number; y: number; z: number }): boolean {
-    const g = this.fight?.siege, c = this.client;
-    if (!g || !c) return false;
-    const f = g.flag;
+  flagPos(f: FlagInfo, out: { x: number; y: number; z: number }): boolean {
+    const c = this.client;
+    if (!c) return false;
     let p: { x: number; y: number; z: number } = f;
     if (f.s === 1) {
       const m = this.host.match;
@@ -237,8 +243,8 @@ export class NetSession {
   /** Tabulka skóre (nejlepší nahoře) */
   board(players = this.fight ? [...this.fight.players.values()] : []): BoardRow[] {
     const me = this.client?.id ?? 0;
-    return players.map((p) => ({ name: this.nameOf(p.id), team: p.team, kills: p.kills, deaths: p.deaths, me: p.id === me }))
-      .sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
+    return players.map((p) => ({ name: this.nameOf(p.id), team: p.team, kills: p.kills, deaths: p.deaths, pts: p.pts, caps: p.caps, me: p.id === me }))
+      .sort((a, b) => b.pts - a.pts || b.kills - a.kills || a.deaths - b.deaths);
   }
 
   /** Volba role (režim lodi); místnost ji použije při dalším návratu do hry */
@@ -254,7 +260,7 @@ export class NetSession {
     if (!info) { this.clearFight(); return; }
     const c = this.client!;
     const fresh = !this.fight;
-    this.fight = { at: info.at, end: info.end, score: info.score, players: new Map(info.players.map((p) => [p.id, { ...p }])), siege: info.siege };
+    this.fight = { at: info.at, end: info.end, score: info.score, players: new Map(info.players.map((p) => [p.id, { ...p }])), game: info.game };
     const m = this.host.match;
     m.pvp = true;
     m.local.roomHp = true;
@@ -266,12 +272,13 @@ export class NetSession {
     const me = this.fight.players.get(c.id);
     if (fresh) {
       this.fightGo = c.roomNow >= info.at;
-      const key = info.siege ? (this.fightGo ? 'siegeJoin' : 'siege') : this.fightGo ? 'fightJoin' : 'fight';
+      const mode = info.game?.mode ?? 'fight';
+      const key: NetMsg = this.fightGo ? `${mode}Join` : mode;
       this.host.say(key, Math.max(0, Math.round((info.at - c.roomNow) / 1000)), me?.team === 2 ? 2 : 1);
     }
     // Obléhání: kdo teď nemá být ve hře (příprava útočníků, výměna stran), čeká bez výbuchu
-    if (info.siege && me?.back && me.back > c.roomNow) m.local.hold();
-    if (ev) this.host.flagEvent(ev.k, ev.id ? this.nameOf(ev.id) : '', this.teamOf(ev.id), ev.id === c.id);
+    if (info.game?.mode === 'siege' && me?.back && me.back > c.roomNow) m.local.hold();
+    if (ev) this.host.flagEvent(ev.k, ev.id ? this.nameOf(ev.id) : '', this.teamOf(ev.id), ev.id === c.id, ev.f ?? 0);
   }
 
   private clearFight(): void {
@@ -388,7 +395,7 @@ export class NetSession {
           mine: e.by === c.id, me: e.id === c.id,
         }, pos);
       } else if (e.type === 'end') {
-        this.host.fightOver(e.score, this.board(e.players), e.siege, e.win);
+        this.host.fightOver(e.score, this.board(e.players), e.game, e.win, e.best?.map((id) => (id ? this.nameOf(id) : '')));
         this.clearFight();
       } else if (e.type === 'error' && e.code === 'idle') {
         // řeší zavření spojení (4001)

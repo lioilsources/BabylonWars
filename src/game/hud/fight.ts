@@ -1,6 +1,8 @@
-// HUD Přestřelky (M4) a Obléhání (M5): skóre týmů a čas nahoře, přehled
-// sestřelů a vlajky vlevo, tabulka skóre (Tab, tlačítko, sama na konci zápasu).
-import { NET, type SiegeInfo } from '../../net/protocol';
+// HUD Přestřelky (M4), Obléhání a CTF (M5): skóre týmů a čas nahoře, přehled
+// sestřelů a vlajky vlevo, tabulka skóre s body (Tab, tlačítko, sama na konci
+// zápasu i s nejlepším stavitelem, ženistou a běžcem).
+import { MODES } from '../../net/codec';
+import { NET, type FlagGame } from '../../net/protocol';
 import { TEAM_COLOR } from '../entities/ships-view';
 import type { BoardRow, FeedLine, NetSession } from '../net/net-session';
 import { t } from '../i18n';
@@ -70,38 +72,44 @@ export class FightHud {
   }
 
   /** Konec zápasu: tabulka s výsledkem na pár sekund (Obléhání: vlajky a vítěz z místnosti) */
-  over(score: [number, number], rows: BoardRow[], siege?: SiegeInfo, win?: 0 | 1 | 2): void {
+  over(score: [number, number], rows: BoardRow[], game?: FlagGame, win?: 0 | 1 | 2, best?: string[]): void {
     const me = rows.find((r) => r.me);
     const w = win ?? (score[0] === score[1] ? 0 : score[0] > score[1] ? 1 : 2);
     const res = w === 0 ? t('fight.draw') : w === me?.team ? t('fight.won') : t('fight.lost');
-    this.renderBoard(rows, siege ? siege.caps : score, res, siege);
+    this.renderBoard(rows, game ? game.caps : score, res, game, best);
     this.boardOpen = true;
     this.boardUntil = performance.now() + END_BOARD_MS;
     this.boardEl.classList.remove('hidden');
   }
 
-  private renderBoard(rows: BoardRow[], score: [number, number], title: string | null, siege?: SiegeInfo): void {
+  private renderBoard(rows: BoardRow[], score: [number, number], title: string | null, game?: FlagGame, best?: string[]): void {
     this.boardEl.replaceChildren();
     const h = document.createElement('h2');
-    h.textContent = title ?? t(siege ? 'siege.title' : 'fight.title');
+    h.textContent = title ?? t(game ? (game.mode === 'ctf' ? 'ctf.title' : 'siege.title') : 'fight.title');
     const sc = document.createElement('p');
     sc.className = 'score';
-    if (siege) sc.append(`${t('siege.caps')} `);
+    if (game) sc.append(`${t('siege.caps')} `);
     sc.append(teamScore(1, score[0]), ' : ', teamScore(2, score[1]));
-    if (siege?.best.some((b) => b >= 0)) {
-      sc.append(document.createElement('br'), siege.best.map((b, i) => `${t(i ? 'fight.red' : 'fight.blue')} ${b >= 0 ? t('siege.time', mmss(b)) : '–'}`).join(' · '));
+    if (game?.mode === 'siege' && game.best.some((b) => b >= 0)) {
+      sc.append(document.createElement('br'), game.best.map((b, i) => `${t(i ? 'fight.red' : 'fight.blue')} ${b >= 0 ? t('siege.time', mmss(b)) : '–'}`).join(' · '));
     }
     const tb = document.createElement('table');
     const head = tb.insertRow();
-    for (const c of [t('fight.pilot'), t('fight.kills'), t('fight.deaths')]) { const th = document.createElement('th'); th.textContent = c; head.append(th); }
+    const cols = [t('fight.pilot'), t('fight.pts'), ...(game ? [t('fight.caps')] : []), t('fight.kills'), t('fight.deaths')];
+    for (const c of cols) { const th = document.createElement('th'); th.textContent = c; head.append(th); }
     for (const r of rows) {
       const tr = tb.insertRow();
       if (r.me) tr.className = 'me';
       const n = tr.insertCell(); n.textContent = r.name; n.style.color = TEAM_COLOR[r.team];
+      tr.insertCell().textContent = String(r.pts);
+      if (game) tr.insertCell().textContent = String(r.caps);
       tr.insertCell().textContent = String(r.kills);
       tr.insertCell().textContent = String(r.deaths);
     }
     this.boardEl.append(h, sc, tb);
+    // konec zápasu: nejlepší v každé roli (práce obránce není vidět v sestřelech)
+    const named = (best ?? []).map((n, i) => (n ? `${t(`best.${MODES[i]}`)}: ${n}` : '')).filter(Boolean);
+    if (named.length) { const p = document.createElement('p'); p.className = 'best'; p.textContent = named.join(' · '); this.boardEl.append(p); }
   }
 
   /** Jednou za snímek */
@@ -116,8 +124,14 @@ export class FightHud {
       text = rn < f.at ? `${t('fight.title')} · ${t('fight.in', Math.ceil((f.at - rn) / 1000))}`
         : `${f.score[0]}|${f.score[1]}|${mmss(f.end - rn)}`;
       if (me?.back && rn >= f.at) text += `\n${t('fight.back', Math.max(0, Math.ceil((me.back - rn) / 1000)))}`;
-      const g = f.siege;
-      if (g) {
+      const g = f.game;
+      if (g?.mode === 'ctf') {
+        // CTF: body do CTF_CAPS, zbývající čas; v prodloužení první bod vyhrává
+        const phase = rn < f.at ? t('fight.in', Math.ceil((f.at - rn) / 1000))
+          : g.ot ? `${t('ctf.ot')} ${mmss(g.rend - rn)}` : mmss(g.rend - rn);
+        text = `${g.caps[0]}|${g.caps[1]}|${t('ctf.to', NET.CTF_CAPS)} · ${phase}`;
+        if (me?.back && rn >= f.at) text += `\n${t('fight.back', Math.max(0, Math.ceil((me.back - rn) / 1000)))}`;
+      } else if (g) {
         // Obléhání: kolo, moje úloha, fáze (příprava / zbývá), donesené vlajky
         const role = me ? t(me.team === g.def ? 'siege.def' : 'siege.att') : '';
         const phase = rn < g.start ? t('fight.in', Math.ceil((g.start - rn) / 1000))

@@ -24,8 +24,9 @@ export interface CommandContext {
   room(arg: string | undefined): void;
   /** /fight: Přestřelka pro místnost */
   fight(): void;
-  /** /siege: Obléhání; /drop: přihrávka vlajky */
+  /** /siege: Obléhání; /ctf: vlajky obou týmů; /drop: přihrávka vlajky */
   siege(): void;
+  ctf(): void;
   drop(): void;
   species: readonly string[];
   /** /gp: živý výpis ovladače */
@@ -121,6 +122,7 @@ const COMMANDS: Record<string, { help: () => string; run: Handler }> = {
   },
   fight: { help: () => t('cmd.fight'), run: (_a, ctx) => ctx.fight() },
   siege: { help: () => t('cmd.siege'), run: (_a, ctx) => ctx.siege() },
+  ctf: { help: () => t('cmd.ctf'), run: (_a, ctx) => ctx.ctf() },
   drop: { help: () => t('cmd.drop'), run: (_a, ctx) => ctx.drop() },
   bridge: {
     help: () => t('cmd.bridge'),
