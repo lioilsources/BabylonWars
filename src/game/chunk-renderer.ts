@@ -62,6 +62,9 @@ export class ChunkRenderer {
   get viewDistance(): number { return this.settings.r0 * (1 << this.settings.maxLod); }
 
   /** Volat každý frame s pozicí kamery */
+  /** něco se ještě počítá nebo čeká na nahrání (režim natáčení čeká na hotový svět) */
+  get busy(): boolean { return this.queue.length > 0 || this.results.length > 0 || this.idle.length < this.workers.length; }
+
   update(px: number, py: number, pz: number): void {
     const lu = this.lastUpdate;
     if (this.dirty || Math.abs(px - lu.x) + Math.abs(py - lu.y) + Math.abs(pz - lu.z) > 6) {

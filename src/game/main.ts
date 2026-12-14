@@ -11,7 +11,7 @@ import { SceneInstrumentation } from '@babylonjs/core/Instrumentation/sceneInstr
 import { SetMissingSideEffectWarningsEnabled } from '@babylonjs/core/Misc/devTools';
 
 import { parseSeed } from '../gen/lcg';
-import { frameSpawn, islandForCell, nearestIsland, spawnPosNear } from '../gen/islands';
+import { frameSpawn, islandForCell, nearestIsland, nearestIslandOfBiome, spawnPosNear } from '../gen/islands';
 import { TICK_DT } from '../sim/constants';
 import { Creatures, SPECIES, SPECIES_NAMES, type Species } from '../sim/creatures';
 import { cameraAttitude, headingAngle, type ShipMode } from '../sim/flight';
@@ -32,7 +32,8 @@ import { NODES } from '../voxel/registry';
 import { AudioSys, impactMaterial, type LoopSound } from './audio';
 import { CameraRig } from './camera-rig';
 import { ChunkRenderer } from './chunk-renderer';
-import { Console } from './commands';
+import { Console, runCommand, type CommandContext } from './commands';
+import { findShot, startCapture } from './capture/capture';
 import { CreaturesView } from './entities/creatures-view';
 import { createFighter } from './entities/fighter';
 import { ShipsView, TEAM_COLOR } from './entities/ships-view';
@@ -47,6 +48,8 @@ import { SettingsPanel } from './hud/settings-panel';
 import { setLang, t, type I18nKey } from './i18n';
 import { Impostors } from './impostors';
 import { GamepadInput } from './input/gamepad';
+import { PAD, PAD_GYRO_HOLD, PAD_TAPS, viewOnPress, viewOnRelease } from './input/gamepad-map';
+import { GyroInput } from './input/gyro';
 import { InputManager } from './input/input-manager';
 import { KeyboardMouse } from './input/keyboard-mouse';
 import { TouchInput } from './input/touch';
@@ -91,6 +94,18 @@ async function boot(): Promise<void> {
 
   const params = new URLSearchParams(location.search);
   const seed = parseSeed(params.get('seed') ?? '42');
+  // režim natáčení (plán 04): ?capture&shot=<jméno>&hud=pad|touch|off&lang=cs
+  const shot = params.has('capture') ? findShot(params.get('shot')) : null;
+  const hudMode = params.get('hud') ?? 'pad';
+  // ovladač při natáčení není připojený: HUD ovladače se drží natvrdo
+  const capPad = shot !== null && hudMode === 'pad';
+  if (shot) {
+    const l = params.get('lang');
+    if (l === 'cs' || l === 'en') { settings.lang = l; setLang(l); }
+    settings.quality = 'high';
+    settings.music = false;
+    settings.stats = false;
+  }
 
   const scene = new Scene(engine);
   scene.clearColor = new Color4(SKY_BASE.r, SKY_BASE.g, SKY_BASE.b, 1);
@@ -128,6 +143,8 @@ async function boot(): Promise<void> {
     sky.setRadius(range * 1.5);
   };
   applyQuality(settings.quality);
+  // natáčení: plné rozlišení displeje (jinak strop kvality)
+  if (shot) engine.setHardwareScalingLevel(1 / (devicePixelRatio || 1));
 
   const audio = new AudioSys(BASE, manifest.sounds ?? [], { music: settings.musicVolume, sfx: settings.sfxVolume });
   audio.musicOn = settings.music;
@@ -180,6 +197,10 @@ async function boot(): Promise<void> {
   const shipsView = new ShipsView(fighter, hudRoot, match);
   const map = new WorldMap(hudRoot, seed);
   const input = new InputManager();
+  const gamepad = new GamepadInput(settings);
+  // míření gyroskopem (plán 03): jen při hře ovladačem
+  const gyro = new GyroInput(input, settings);
+  const gyroOn = (): boolean => settings.gyroAim && gyro.granted;
   // 6DoF nemá „nahoru“: kamera vždy s plným náklonem lodi
   const tilt = (): number => (sim.ship.mode === 'sub' ? settings.subTilt : sim.ship.mode === 'space' ? 1 : settings.horizonTilt);
 
@@ -199,7 +220,7 @@ async function boot(): Promise<void> {
     if (m !== sim.ship.mode) sim.setMode(m);
     if (announce) {
       hud.flash(t(`mode.${m}`), '#ffffff');
-      konsole.say(net.fight ? role : t(`mode.${m}Help`));
+      konsole.say(net.fight ? role : t(gamepad.active ? `mode.${m}HelpPad` : `mode.${m}Help`));
     }
   };
   const MODES: ShipMode[] = ['sub', 'fighter', 'space'];
@@ -227,11 +248,22 @@ async function boot(): Promise<void> {
       case 'music': audio.setMusic(settings.music); break;
       case 'musicVolume': case 'sfxVolume': audio.setVolumes(settings.musicVolume, settings.sfxVolume); break;
       case 'stats': statsEl.textContent = ''; break;
+      case 'gyroAim': if (settings.gyroAim) enableGyro(true); else gyro.disable(); break;
       default: break;
     }
     save();
   };
   const panel = new SettingsPanel(hudRoot, settings, onChange);
+  panel.gyro = gyro.supported;
+  // iOS chce souhlas z gesta: volá se z přepínače, startu nebo ťuknutí
+  let gyroTold = false;
+  function enableGyro(announce: boolean): void {
+    void gyro.enable().then((ok) => {
+      if (ok) { if (announce) konsole.say(t('help.gyro')); return; }
+      if (gyro.needsTap && !gyroTold) { gyroTold = true; konsole.say(t('gyro.tap')); }
+      else if (!gyro.needsTap || announce) konsole.say(t('gyro.denied'));
+    });
+  }
   const toggleSetting = (key: 'music' | 'headlight' | 'radar', on?: boolean): boolean => {
     settings[key] = on ?? !settings[key];
     onChange(key);
@@ -246,7 +278,14 @@ async function boot(): Promise<void> {
     konsole.say(`${key}: ${String(settings[key])}`);
   };
 
-  const konsole: Console = new Console(hudRoot, {
+  // /gp: živý výpis ovladače uprostřed obrazovky (jako /gp v Luanti)
+  const gpEl = document.createElement('pre');
+  gpEl.id = 'gp';
+  gpEl.className = 'hidden';
+  hudRoot.append(gpEl);
+  const toggleGp = (): void => { gpEl.classList.toggle('hidden'); };
+
+  const cmdCtx: CommandContext = {
     seed, teleport, pos: () => sim.ship.pos, say: (m) => konsole.say(m),
     setMode: (m) => setMode(m),
     toggle: toggleSetting,
@@ -283,13 +322,15 @@ async function boot(): Promise<void> {
       return chat.active ? t('chat.status', settings.bridgeUrl, chat.status) : t('chat.none');
     },
     setChat: (on) => chat.setEnabled(on),
+    toggleGp,
     spawnMonster: (name) => {
       if (!(name in SPECIES)) return false;
       const s = sim.ship, f = vec3();
       qaxis(f, s.att, 2);
       return creatures.spawn(name as Species, s.pos.x + f.x * 30, s.pos.y + 5, s.pos.z + f.z * 30) !== null;
     },
-  });
+  };
+  const konsole: Console = new Console(hudRoot, cmdCtx);
 
   // chatbridge: ?bridge=URL v adrese má přednost a uloží se
   const bridgeParam = params.get('bridge');
@@ -424,6 +465,11 @@ async function boot(): Promise<void> {
   };
   renderSays();
   const toggleSays = (): void => { saysEl.classList.toggle('hidden'); };
+  // ovladač: D-pad ←/→ vybírá povel, A odešle, B zavře
+  let saySel = 0;
+  const saysOpen = (): boolean => !saysEl.classList.contains('hidden');
+  const markSay = (): void => { saysEl.querySelectorAll('button').forEach((b, i) => b.classList.toggle('sel', i === saySel)); };
+  const openSays = (): void => { saySel = 0; saysEl.classList.remove('hidden'); markSay(); };
   document.getElementById('b-says')!.classList.toggle('hidden', !net.configured);
   // vyřazen pro nečinnost: první známka života připojí znovu
   const wakeNet = (): void => net.wake();
@@ -457,12 +503,16 @@ async function boot(): Promise<void> {
   const start = document.getElementById('start')!;
   const lobbyEl = document.getElementById('lobby')!;
   const together = document.getElementById('b-together') as HTMLButtonElement;
-  const startText = (): void => { document.getElementById('start-go')!.textContent = t(isTouch ? 'start.tap' : 'start.click'); };
+  const startText = (): void => {
+    document.getElementById('start-go')!.textContent = t(gamepad.active ? 'start.pad' : isTouch ? 'start.tap' : 'start.click');
+  };
   startText();
   let lobbyTimer = 0;
   const onGesture = (e: Event): void => { if (!lobbyEl.contains(e.target as Node)) hideStart(); };
   const hideStart = (): void => {
     start.classList.add('hidden');
+    if (settings.gyroAim && !gyro.granted) enableGyro(false);
+    void keepAwake();
     clearTimeout(lobbyTimer);
     for (const ev of ['pointerdown', 'keydown'] as const) removeEventListener(ev, onGesture);
   };
@@ -535,18 +585,75 @@ async function boot(): Promise<void> {
     else if (code === 'Slash' || code === 'NumpadDivide') openConsole();
   };
   input.devices.push(new KeyboardMouse(canvas, input, settings, onKey));
-  const gamepad = new GamepadInput(settings);
-  gamepad.onPress = (b) => {
+  // Ovladač (plán 02): kontexty v pořadí start → panely → povely → mapa/tabulka → let
+  gamepad.captured = () => panel.isOpen || invite.isOpen || konsole.isOpen;
+  gamepad.maskA = saysOpen;
+  gamepad.onPress = (i) => {
     net.wake();
-    if (b === 8) map.toggle(); else if (b === 9) panel.toggle(); else if (b === 12) cycleWeapon();
-    else if (b === 13) markAim(); else if (b === 3) net.say(0); else if (b === 15) fightButton();
+    const a = PAD_TAPS[i];
+    if (!start.classList.contains('hidden')) {
+      audio.unlock();
+      if (i === PAD.Y && !lobbyEl.classList.contains('hidden') && !together.disabled) together.click();
+      else hideStart();
+      return;
+    }
+    if (!a) return;
+    if (panel.isOpen) { if (a === 'back' || a === 'settings') panel.close(); return; }
+    if (invite.isOpen) { if (a === 'back') invite.close(); return; }
+    if (konsole.isOpen) { if (a === 'back') konsole.close(); return; }
+    if (saysOpen()) {
+      if (a === 'says' || a === 'fight') { saySel = (saySel + (a === 'says' ? NET.SAYS - 1 : 1)) % NET.SAYS; markSay(); return; }
+      if (a === 'confirm') { net.say(saySel); saysEl.classList.add('hidden'); return; }
+      if (a === 'back') { saysEl.classList.add('hidden'); return; }
+    }
+    if (a === 'back') {
+      if (map.open) map.toggle(); else if (fightHud.isBoardOpen) fightHud.toggleBoard();
+      return;
+    }
+    if (a === 'weapon') cycleWeapon();
+    else if (a === 'headlight') konsole.say(t(toggleSetting('headlight') ? 'headlight.on' : 'headlight.off'));
+    else if (a === 'view') { if (viewOnPress(gyroOn())) toggleView(); }
+    else if (a === 'mode') toggleMode();
+    else if (a === 'mark') markAim();
+    else if (a === 'says') openSays();
+    else if (a === 'fight') fightButton();
+    else if (a === 'map') map.toggle();
+    else if (a === 'settings') openPanel();
   };
-  input.devices.push(gamepad);
+  // R3 při zapnutém gyru: držení gyro zastaví, ťuknutí přepne pohled až při puštění
+  gamepad.onRelease = (i, ms) => {
+    if (i !== PAD_GYRO_HOLD || !start.classList.contains('hidden') || gamepad.captured()) return;
+    if (viewOnRelease(gyroOn(), ms)) toggleView();
+  };
+  gyro.live = () => settings.gyroAim && gamepad.active && !gamepad.captured()
+    && start.classList.contains('hidden') && !gamepad.held(PAD_GYRO_HOLD);
+  addEventListener('pointerdown', () => { if (settings.gyroAim && gyro.needsTap) enableGyro(true); });
+  let padHelped = false;
+  gamepad.onBusy = () => {
+    net.wake();
+    if (!hudRoot.classList.contains('pad')) { hudRoot.classList.add('pad'); startText(); }
+    if (!padHelped && start.classList.contains('hidden')) {
+      padHelped = true;
+      konsole.say(`${t('help.pad')}\n${t('help.pad2')}${settings.gyroAim ? `\n${t('help.gyro')}` : ''}`);
+    }
+  };
+  // dotyk nebo klávesa vrátí ovládání na obrazovku (klávesa ne hned po
+  // ovladači: Android WebView může z tlačítek posílat i klávesy)
+  const padOff = (): void => {
+    if (!hudRoot.classList.contains('pad')) return;
+    gamepad.active = false;
+    hudRoot.classList.remove('pad');
+    startText();
+  };
+  addEventListener('pointerdown', padOff, { capture: true });
+  addEventListener('keydown', () => { if (performance.now() - gamepad.lastBusy > 500) padOff(); }, { capture: true });
+  input.devices.push(gamepad, gyro);
   const touch = isTouch ? new TouchInput(hudRoot, input, () => cycleWeapon()) : null;
   if (touch) input.devices.push(touch);
   for (const [id, fn] of [['b-console', openConsole], ['b-mode', toggleMode], ['b-weapon', cycleWeapon], ['b-map', () => map.toggle()],
     ['b-settings', openPanel], ['b-respawn', respawnHome], ['b-invite', openInvite], ['b-says', toggleSays], ['b-fight', fightButton]] as const) {
-    document.getElementById(id)!.addEventListener('click', (e) => { e.stopPropagation(); fn(); });
+    const b = document.getElementById(id)!;
+    b.addEventListener('click', (e) => { e.stopPropagation(); b.blur(); fn(); });
   }
 
   // Ničení terénu (weapons.lua): tunel ve směru střely, kráter při zničení
@@ -640,8 +747,10 @@ async function boot(): Promise<void> {
     return { x: ((p.x + 1) / 2) * canvas.clientWidth, y: ((1 - p.y) / 2) * canvas.clientHeight };
   };
 
-  engine.runRenderLoop(() => {
-    const dt = Math.min(engine.getDeltaTime() / 1000, 0.25);
+  const renderFrame = (): void => {
+    // natáčení: přesně jeden tick na snímek, bez interpolace
+    const dt = shot ? TICK_DT : Math.min(engine.getDeltaTime() / 1000, 0.25);
+    if (shot) acc = 0;
     acc += dt;
     let ticks = Math.floor(acc / TICK_DT);
     if (ticks > 5) { ticks = 5; acc = ticks * TICK_DT; }
@@ -770,7 +879,8 @@ async function boot(): Promise<void> {
     project(s.aim, aimEl);
     project(tmp, noseEl);
     const bl = collectBlips();
-    hud.update(sim, settings, bl);
+    hud.update(sim, settings, bl, gamepad.active || capPad);
+    if (!gpEl.classList.contains('hidden')) gpEl.textContent = `${gamepad.debug()}\n${gyro.debug(gamepad.held(PAD_GYRO_HOLD))}`;
     map.draw(s.pos.x, s.pos.z, headingAngle(s.att), bl);
     if (race && !race.finished) projectPoint(race.nextCheckpoint, hud.raceWp, true);
     else hud.raceWp.style.display = 'none';
@@ -790,12 +900,51 @@ async function boot(): Promise<void> {
           + `${((chunks.stats.quads * 2 + impostors.triangles) / 1000).toFixed(0)}k tri · ${chunks.stats.meshes} meshů · ${impostors.count} impostorů`
           + ` · fronta ${chunks.stats.queued}+${chunks.stats.running} · job ${chunks.stats.jobMs.toFixed(1)} ms\n`
           + `${creatures.count} tvorů · ${shipsView.count} lodí · ${particles.count} částic · ${debris.count} sutin · ${world.edits.size} editací\n`
-          + `${engine.getRenderWidth()}×${engine.getRenderHeight()} · ${settings.quality} · ${audio.format}${gamepad.connected ? ' · gamepad' : ''}`
+          + `${engine.getRenderWidth()}×${engine.getRenderHeight()} · ${settings.quality} · ${audio.format}${gamepad.connected ? ` · ${gamepad.id.slice(0, 24)}` : ''}`
           + (net.summary ? `\n${net.summary}` : '');
       }
       statT = 0; frames = 0; worstMs = 0; chunks.stats.uploadMs = 0;
     }
-  });
+  };
+  if (shot) {
+    hudRoot.classList.add('capture');
+    if (hudMode === 'off') hudRoot.classList.add('capture-off');
+    if (capPad) hudRoot.classList.add('pad');
+    hideStart();
+    startCapture(shot, {
+      input, dt: TICK_DT, frame: renderFrame,
+      run: (line) => runCommand(line, cmdCtx),
+      tap: (k) => {
+        if (k === 'weapon') cycleWeapon();
+        else if (k === 'view') toggleView();
+        else if (k === 'mode') toggleMode();
+        else toggleSetting('headlight');
+      },
+      settle: () => { chunks.update(rPos.x, rPos.y, rPos.z); return chunks.busy; },
+      render: () => scene.render(),
+      ship: () => sim.ship,
+      solid: world.isSolid,
+      prey: (kind) => {
+        let best: Vec3 | null = null, bd = Infinity;
+        const p = sim.ship.pos;
+        const take = (q: Vec3): void => {
+          const d = (q.x - p.x) ** 2 + (q.y - p.y) ** 2 + (q.z - p.z) ** 2;
+          if (d < bd) { bd = d; best = q; }
+        };
+        if (kind === 'bot') {
+          // místo kousek za botem: záběr „sedím mu na ocase“
+          for (const m of match.ships.values()) {
+            if (m.id === match.localId || m.sim.dead) continue;
+            const q = m.sim.ship.pos, f = qaxis(vec3(), m.sim.ship.att, 2);
+            take(vec3(q.x - f.x * 22, q.y - f.y * 22 + 3, q.z - f.z * 22));
+          }
+        }
+        else for (const c of creatures.list) if (c.species.startsWith(kind)) take(c.pos);
+        return best;
+      },
+      islandOf: (b) => nearestIslandOfBiome(sim.ship.pos.x, sim.ship.pos.z, b, seed)?.isl ?? null,
+    });
+  } else engine.runRenderLoop(renderFrame);
 
   function project(dir: Vec3, elm: HTMLElement): void {
     const cam = rig.camera;
@@ -824,6 +973,15 @@ async function boot(): Promise<void> {
       if (sp.textContent !== d) sp.textContent = d;
     }
   }
+
+  // displej nezhasíná ani při hře jen ovladačem (zámek při skrytí karty padá)
+  async function keepAwake(): Promise<void> {
+    try { await (navigator as Navigator & { wakeLock?: { request(t: 'screen'): Promise<unknown> } }).wakeLock?.request('screen'); }
+    catch { /* nepodporováno nebo zamítnuto */ }
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && start.classList.contains('hidden')) void keepAwake();
+  });
 
   addEventListener('resize', () => engine.resize());
   (window as unknown as { bw: unknown }).bw = { engine, scene, sim, match, net, chunks, impostors, settings, input, instr, world, audio, map, panel, creatures, particles, debris, chat };

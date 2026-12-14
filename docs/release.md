@@ -32,7 +32,7 @@ npm run icons           # ikony a splash (PWA, iOS, Android) z pixel-art 16×16
   - iOS: archiv s ručním podpisem (Release, `CI_PROFILE_NAME` → UUID profilu),
     export `ios/App/ExportOptions.plist`, upload do TestFlight, IPA do GitHub Release.
   - Android: `bundleRelease` + `assembleRelease`, podpis z `key.properties`
-    (CI ho skládá ze secrets), AAB+APK do GitHub Release, APK do Firebase (skupina Alfa).
+    (CI ho skládá ze secrets), AAB+APK do GitHub Release, APK do Firebase (skupina `alfa`).
     AAB se do Google Play nahrává ručně, z firemního účtu rovnou do produkce.
 
 ## Ruční kroky v účtech (jednou)

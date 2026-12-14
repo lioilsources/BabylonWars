@@ -25,6 +25,8 @@ export interface CommandContext {
   /** /fight: Přestřelka pro místnost */
   fight(): void;
   species: readonly string[];
+  /** /gp: živý výpis ovladače */
+  toggleGp(): void;
   /** chatbridge: '' = vypnout; vrací stav */
   setBridge(url: string | null): string;
   setChat(on: boolean): void;
@@ -124,6 +126,7 @@ const COMMANDS: Record<string, { help: () => string; run: Handler }> = {
   },
   chatoff: { help: () => t('cmd.chatoff'), run: (_a, ctx) => { ctx.setChat(false); ctx.say(t('chat.off')); } },
   chaton: { help: () => t('cmd.chaton'), run: (_a, ctx) => { ctx.setChat(true); ctx.say(t('chat.on')); } },
+  gp: { help: () => t('cmd.gp'), run: (_a, ctx) => ctx.toggleGp() },
   help: {
     help: () => '/help',
     run: (_a, ctx) => ctx.say(Object.values(COMMANDS).map((c) => c.help()).join('\n')),
