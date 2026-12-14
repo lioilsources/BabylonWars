@@ -32,3 +32,12 @@ Natočené záběry se cachují (`run/capture`, `run/video/raw`); po změně zá
 - Chrome se spouští jako systémový (`channel: 'chrome'`, `--use-angle=metal`); bez GPU je WebGL pomalé.
 - Dotykový HUD (`--hud touch`) potřebuje emulaci mobilu (`isMobile`, `hasTouch`) kvůli `pointer: coarse`.
 - Hláška režimu („STÍHAČKA“) svítí pár sekund po `mode …`: příkaz dej do předehry.
+
+## Texty do obchodů
+
+`media/store-listing.json`: pro každý jazyk název, podtitul (iOS, max. 30 znaků), propagační
+text (iOS, 170), klíčová slova (iOS, 100), krátký popis (Play, 80) a popis (4000).
+Hra sama umí jen češtinu a angličtinu, ostatní popisy to uvádějí na konci.
+
+Texty ani popisky v `captions.json` nesmí slibovat víc, než umí build v obchodě. Bez
+proměnné `ROOMS_URL` nemá build multiplayer, proto popisky mluví jen o botech.
