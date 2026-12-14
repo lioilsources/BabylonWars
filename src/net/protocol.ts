@@ -8,7 +8,7 @@ import { WEAPON } from '../sim/weapons';
 import type { Arena } from '../sim/arena';
 
 /** Zvyš při každé nekompatibilní změně zpráv; starší klient dostane chybu `proto` */
-export const PROTO = 8;
+export const PROTO = 9;
 
 export const NET = {
   SEND_MS: 100,          // klient posílá stav 10× za sekundu
@@ -90,6 +90,11 @@ export const PTS = {
   KILL_CARRIER: 30,  // sestřel nosiče (místo KILL)
   KILL_NEAR_FLAG: 10, // navíc: cíl do NEAR_FLAG_R od vlastní vlajky
   HOLD: 5,           // výdrž obránce
+  ARMOR: 5,          // pancíř: každých ARMOR_HITS zásahů vrtáku, které tvoje pláty pohltily…
+  ARMOR_HITS: 10,
+  ARMOR_CAP: 150,    // …nejvýš tolik za zápas
+  REPAIR: 2,         // oprava: za každých 9 obnovených úrovní pancíře (1 plát)
+  PLATE_KILL: 4,     // zničený plát soupeře (za každých 9 rozbitých buněk)
 } as const;
 
 /** Kód místnosti: 5 znaků bez zaměnitelných (0/O, 1/I/L) */

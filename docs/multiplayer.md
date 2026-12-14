@@ -209,6 +209,36 @@ Plán: [`Prompts/01-PLAN-multiplayer.md`](../Prompts/01-PLAN-multiplayer.md). Ta
   ji při prvním nasazení založí sám (jméno `babylonwars`). Token proto
   potřebuje i oprávnění **D1: Edit**. Lokálně (`wrangler dev`) je D1 v souboru.
 
+## Opevnění: pancíř a stavěč (M6, část 1)
+
+- **Pancíř** je node ve třech úrovních (`dw:armor_3` → `_2` → `_1` → vzduch),
+  textury dělá `scripts/armor-textures.ts` (pak `npm run textures`). Kanón ho
+  neprostřelí (jen jiskry) a krátery ho obcházejí.
+- **Nástroje podle role** v zápase o vlajku: stavitel (ponorka) kanón + stavěč,
+  ženista (6DoF) kanón + vrták, běžec (stíhačka) jen kanón. Mimo něj mají
+  všichni kanón a vrták, ponorka bez místnosti i stavěč.
+- **Stavěč:** plát 3×3×1 kolmo na převažující osu pohledu, v buňce před
+  zasaženou plochou (do 14 m, jinak „není k čemu přichytit“). Mířením na
+  pancíř ho opraví (půl plátu). Zásobník 12, +1 za 2,5 s.
+- **Pravidla stavby** (klient hlásí, místnost rozhoduje): do 80 m od vlastní
+  vlajky, ne blíž než 5 m k ní a 12 m ke spawnu, 400 plátů na tým a kolo,
+  v prodloužení se nestaví. Hodnoty mají jediný zdroj `BUILD` v `src/sim/build.ts`.
+- **Vrták** do pancíře nedělá tunel, jen sníží úroveň buněk do 1,5 m.
+  V zápase o vlajku smí jen ženista a vlastní pancíř nerozbije.
+- **Log úprav:** nové operace `PLATE`, `DEGRADE`, `REPAIR` a `DECAY`
+  (`src/net/edits.ts`). Na jejich pořadí záleží, proto je i autor použije až
+  v pořadí logu (čeká na potvrzení, ~1 RTT). Kopání pancíř obchází a plát
+  přepíše cokoli kromě pancíře, takže kopání dál nezávisí na pořadí.
+- **Rozpad:** místnost (autor 0) smaže pancíř na začátku zápasu o vlajku
+  a ve druhém kole Obléhání; v prodloužení CTF ho každých 20 s oslabí o úroveň.
+- **Body** (`PTS`): pohlcené zásahy vrtáku 5 za každých 10 (strop 150),
+  oprava 2 za plát (9 úrovní), zničený plát soupeře 4 (9 buněk). Místnost
+  drží vlastní mapu pancíře zápasu, ze které body počítá.
+- **Protokol** 9 (nové druhy operací).
+
+Zbývá (část 2): radar na dohled a radarová věž, léčení spoluhráčů ponorkou,
+body za první průraz, náhled plátu před stavbou, akceptace deseti zápasy.
+
 ## První nasazení (ruční kroky v účtu)
 
 1. Účet Cloudflare (free plán stačí). V dashboardu **Workers & Pages** jednou

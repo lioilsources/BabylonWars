@@ -492,6 +492,13 @@ radar na dohled a radarová věž, operace `place` a `degrade` v logu.
 Obléhání útočníci aspoň ve třech vlajku donesou a aspoň ve třech ne
 (žádná neprorazitelná ani zbytečná pevnost).
 
+**Stav:** první část hotová — pancíř ve třech úrovních, stavěč stavitele
+(plát, oprava, zásobník, pravidla stavby v místnosti), vrták × pancíř,
+nástroje podle role, operace pancíře v logu (v pořadí logu i u autora),
+rozpad pancíře na začátku zápasu, ve druhém kole a v prodloužení, body
+za pancíř, opravy a zničené pláty (`docs/multiplayer.md`). Zbývá radar
+na dohled a radarová věž, léčení spoluhráčů, průraz a akceptace.
+
 ### M7 — Aby nebylo prázdno (L, po částech)
 Boti, monstra s životy a útokem a mód Obrana ostrova, duchové a denní výzva,
 herní večery, Discord, `!join` na Twitchi, žebříčky, odveta.

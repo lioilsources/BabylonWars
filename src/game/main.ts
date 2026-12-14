@@ -16,7 +16,9 @@ import { TICK_DT } from '../sim/constants';
 import { Creatures, SPECIES, SPECIES_NAMES, type Species } from '../sim/creatures';
 import { cameraAttitude, headingAngle, type ShipMode } from '../sim/flight';
 import { tangent, formatTime } from '../sim/race';
-import { WEAPON } from '../sim/weapons';
+import { WEAPON, type WeaponKind } from '../sim/weapons';
+import { aimBuild, BUILD, buildRule } from '../sim/build';
+import { isArmor } from '../voxel/armor';
 import { CLASSES } from '../sim/classes';
 import { arenaSpawn } from '../sim/arena';
 import { emptyInput } from '../sim/input';
@@ -26,7 +28,7 @@ import { KILL_POINTS, Match } from '../sim/match';
 import type { WorldQuery } from '../sim/world-query';
 import { VoxelWorld } from '../voxel/world';
 import type { CarveResult } from '../voxel/carve';
-import { alongOp, applyOp, capsuleOp, EDIT_Q, type EditOp } from '../net/edits';
+import { alongOp, applyOp, capsuleOp, degradeOp, EDIT_Q, isOrdered, OP_DECAY, plateOp, repairOp, type EditOp } from '../net/edits';
 import { newSweep, sweepSphere } from '../voxel/sweep';
 import { newHit, raycast } from '../voxel/raycast';
 import { NODES } from '../voxel/registry';
@@ -228,8 +230,15 @@ async function boot(): Promise<void> {
   const toggleMode = (): void => setMode(MODES[(MODES.indexOf(settings.mode) + 1) % MODES.length]);
   const cycleWeapon = (): void => {
     const w = sim.weapons.cycle();
-    hud.flash(t(`weapon.${w}`), w === 'drill' ? '#ff9a3c' : '#ffffff');
+    hud.flash(t(`weapon.${w}`), w === 'drill' ? '#ff9a3c' : w === 'build' ? '#9fd8ff' : '#ffffff');
   };
+  // nástroje podle role (M6): v zápase o vlajku stavitel staví, ženista vrtá,
+  // běžec má jen kanón; mimo zápas vrták všichni a ponorka bez sítě i stavěč
+  const TOOLS: Record<string, readonly WeaponKind[]> = {
+    sub: ['gun', 'build'], space: ['gun', 'drill'], fighter: ['gun'], free: ['gun', 'drill'], solo: ['gun', 'drill', 'build'],
+  };
+  const toolsFor = (): readonly WeaponKind[] =>
+    net.fight?.game ? TOOLS[sim.ship.mode] : !net.client && sim.ship.mode === 'sub' ? TOOLS.solo : TOOLS.free;
   const toggleView = (): void => { settings.view = settings.view === 'nose' ? 'chase' : 'nose'; rig.setView(settings.view); save(); };
   // v Přestřelce o návratu rozhoduje místnost (vlny), domů se nelétá
   const respawnHome = (): void => { if (net.fight) return; sim.respawn(frameSpawn(home)); snapPrev(); chunks.dirty = true; };
@@ -379,7 +388,7 @@ async function boot(): Promise<void> {
         for (const k of world.setNodes(res.batch)) dirty.add(k);
         // cizí díra naživo (ne dohánění logu): sutina a zvuk, když je slyšet
         const x = op.pts[0] / EDIT_Q, y = op.pts[1] / EDIT_Q, z = op.pts[2] / EDIT_Q;
-        const g = ops.length <= 4 ? hearGain(x, y, z, 250) : 0;
+        const g = ops.length <= 4 && op.kind !== OP_DECAY ? hearGain(x, y, z, 250) : 0;
         if (g > 0) {
           debris.spawn(res.removed, x, y, z, 3 + Math.floor(op.r / EDIT_Q * 2));
           audio.play(`dw_impact_${removedMaterial(res.removed)}`, g);
@@ -608,7 +617,7 @@ async function boot(): Promise<void> {
     else if (code === 'KeyX') net.dropFlag();
     else if (code === 'KeyZ') map.toggle();
     else if (code === 'Wheel') cycleWeapon();
-    else if ((code === 'Digit1' && sim.weapons.weapon !== 'gun') || (code === 'Digit2' && sim.weapons.weapon !== 'drill')) cycleWeapon();
+    else if ((code === 'Digit1' && sim.weapons.weapon !== 'gun') || (code === 'Digit2' && sim.weapons.weapon !== (sim.weapons.tools[1] ?? 'gun'))) cycleWeapon();
     else if (code === 'KeyL') konsole.say(t(toggleSetting('headlight') ? 'headlight.on' : 'headlight.off'));
     else if (code === 'KeyR') respawnHome();
     else if (code === 'KeyC') cycle('control', ['free', 'direct', 'stick', 'classic']);
@@ -712,16 +721,51 @@ async function boot(): Promise<void> {
   const NO_CARVE: CarveResult = { batch: [], removed: [] };
   const dig = (op: EditOp): CarveResult => {
     if (!net.edit(op)) return NO_CARVE; // log místnosti je plný: terén ztvrdl
+    if (isOrdered(op.kind) && net.client) return NO_CARVE; // pancíř: až v pořadí logu (applyEdits)
     const res = applyOp(world.exact, op);
     if (res.batch.length) chunks.invalidate(world.setNodes(res.batch));
     return res;
   };
   const boreTunnel = (x: number, y: number, z: number, dx: number, dy: number, dz: number, R: number, L: number): void => {
+    // pancíř: kanón jen jiskří, vrták sníží úroveň nodů kolem zásahu
+    if (isArmor(world.nodeAt(x + dx * 0.3, y + dy * 0.3, z + dz * 0.3))) {
+      effects.fireBurst(x, y, z);
+      if (R >= WEAPON.DRILL_RADIUS) {
+        const res = dig(degradeOp(x + dx * 0.5, y + dy * 0.5, z + dz * 0.5, BUILD.DEGRADE_R));
+        if (res.removed.length) debris.spawn(res.removed, x, y, z, 4);
+      }
+      audio.play('dw_impact_crystal', 0.6 * hearGain(x, y, z, 250), 0.3);
+      return;
+    }
     const B = WEAPON.TUNNEL_BACKSET;
     const res = dig(capsuleOp(x - dx * B, y - dy * B, z - dz * B, x + dx * L, y + dy * L, z + dz * L, R));
     debris.spawn(res.removed, x, y, z, 3 + Math.floor(R * 2), { x: dx, y: dy, z: dz });
     effects.fireBurst(x, y, z);
     if (res.removed.length) audio.play(`dw_impact_${removedMaterial(res.removed)}`, hearGain(x, y, z, 250));
+  };
+  // Stavěč: plát nebo oprava tam, kam míří nos; pravidla jako v místnosti (hláška)
+  let denyAt = -Infinity;
+  const deny = (k: string): void => {
+    const now = performance.now();
+    if (now - denyAt < 1200) return;
+    denyAt = now;
+    hud.flash(t(`build.${k}` as I18nKey), '#ff8a7a');
+  };
+  const build = (x: number, y: number, z: number, dx: number, dy: number, dz: number): void => {
+    const g = net.fight?.game, me = net.fighter, w = sim.weapons;
+    if (g?.ot) { deny('ot'); return; }
+    const aim = aimBuild(world.exact.nodeAt, x, y, z, dx, dy, dz);
+    if (!aim || (aim.kind === 'plate' && Math.hypot(aim.x - x, aim.y - y, aim.z - z) < 3)) { deny('none'); return; }
+    const cost = aim.kind === 'plate' ? 1 : BUILD.REPAIR_COST;
+    if (w.plates < cost) { deny('empty'); return; }
+    if (aim.kind === 'plate' && g && me) { const r = buildRule(g.arena, me.team, aim.x, aim.y, aim.z); if (r) { deny(r); return; } }
+    const op = aim.kind === 'plate' ? plateOp(aim.x, aim.y, aim.z, aim.axis) : repairOp(aim.x, aim.y, aim.z, BUILD.REPAIR_R);
+    // oprava bez poškozeného pancíře nic nestojí
+    if (aim.kind === 'repair' && !applyOp(world.exact, op).batch.length) return;
+    if (!net.edit(op)) return;
+    w.plates -= cost;
+    if (!net.client) { const res = applyOp(world.exact, op); if (res.batch.length) chunks.invalidate(world.setNodes(res.batch)); }
+    audio.play('dw_impact_crystal', 0.5, 0.15);
   };
   const explodeVoxels = (x: number, y: number, z: number, r: number): void => {
     const res = dig(capsuleOp(x, y, z, x, y, z, r));
@@ -791,6 +835,7 @@ async function boot(): Promise<void> {
     let ticks = Math.floor(acc / TICK_DT);
     if (ticks > 5) { ticks = 5; acc = ticks * TICK_DT; }
     input.poll();
+    sim.weapons.setTools(toolsFor());
     for (let k = 0; k < ticks; k++) {
       snapPrev();
       shipsView.snap();
@@ -828,6 +873,7 @@ async function boot(): Promise<void> {
       else if (e.type === 'explode') { explodeVoxels(e.x, e.y, e.z, e.r); audio.play('dw_impact_crash', 1); }
       else if (e.type === 'shot') { audio.play('dw_shot', 0.5, 0.05); effects.muzzle(e.x, e.y, e.z); }
       else if (e.type === 'impact') boreTunnel(e.x, e.y, e.z, e.dx, e.dy, e.dz, e.r, e.len);
+      else if (e.type === 'build') build(e.x, e.y, e.z, e.dx, e.dy, e.dz);
       else if (e.type === 'carve') dig(alongOp(e.pts, e.r));
       else if (e.type === 'race_end') {
         if (e.ok) net.raceResult(e.time, e.cp, e.cpTotal);

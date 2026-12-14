@@ -1,4 +1,5 @@
 // Editace hráče (výbuchy, tunely) — jen v paměti (v1). Klíčem je LOD-0 chunk.
+import { isArmor } from './armor';
 import { CHUNK, VOL, keyStr, volIndex } from './coords';
 
 const fl = Math.floor;
@@ -68,6 +69,17 @@ export class EditStore {
     }
     this.chunks.clear();
     return dirty;
+  }
+
+  /** Všechny buňky pancíře [x,y,z,…] (pancíř vzniká jen úpravami, takže je celý tady) */
+  armorCells(): number[] {
+    const out: number[] = [];
+    for (const [k, m] of this.chunks) {
+      const [, cx, cy, cz] = k.split(':').map(Number);
+      for (const [li, id] of m)
+        if (isArmor(id)) out.push(cx * CHUNK + li % CHUNK, cy * CHUNK + fl(li / (CHUNK * CHUNK)), cz * CHUNK + fl(li / CHUNK) % CHUNK);
+    }
+    return out;
   }
 
   /** Obsah jako seřazený seznam „x,y,z=id“ (testy: shoda mezi klienty) */

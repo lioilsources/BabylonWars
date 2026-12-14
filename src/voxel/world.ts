@@ -74,7 +74,10 @@ export class VoxelWorld {
   }
 
   /** Přesný pohled pro carveCapsule/carveAlong */
-  readonly exact = { nodeAt: (x: number, y: number, z: number): number => this.exactNodeAt(x, y, z) };
+  readonly exact = {
+    nodeAt: (x: number, y: number, z: number): number => this.exactNodeAt(x, y, z),
+    armorCells: (): number[] => this.edits.armorCells(),
+  };
 
   solidAt(x: number, y: number, z: number): boolean {
     return NODE_WALKABLE[this.nodeAt(x, y, z)] === 1;

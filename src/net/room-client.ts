@@ -9,7 +9,7 @@
 // nevadí). Cizí úpravy čekají v `incoming`, než je hra vykope.
 import { Clock } from './clock';
 import { decodeEdits, decodeMobs, decodeSnap, encodeEdit, encodeState, MSG_EDITS, MSG_MOBS, newNetState, type NetState, type OutEdit } from './codec';
-import type { EditOp } from './edits';
+import { isOrdered, type EditOp } from './edits';
 import type { MobSample } from '../sim/creatures';
 import { MobTrack, Track } from './interp';
 import { NET, PROTO, type ClientMsg, type FightInfo, type FighterInfo, type BestRoles, type FlagEvent, type FlagGame, type RaceStart, type ServerMsg } from './protocol';
@@ -282,8 +282,9 @@ export class RoomClient {
       this.seq = seq;
       this.editsTotal = Math.max(this.editsTotal, seq);
       // vlastní: už vykopané, jen potvrzení (cizí nebo starší vlastní se
-      // vykope — dvakrát vykopaná díra je pořád stejná díra)
-      if (x.author === this.id && this.unacked.delete(x.cid)) return;
+      // vykope — dvakrát vykopaná díra je pořád stejná díra). Operace
+      // pancíře autor nepoužil, čekal na pořadí v logu.
+      if (x.author === this.id && this.unacked.delete(x.cid) && !isOrdered(x.op.kind)) return;
       this.incoming.push(x.op);
     });
   }

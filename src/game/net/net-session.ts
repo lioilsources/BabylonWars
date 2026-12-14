@@ -427,7 +427,7 @@ export class NetSession {
     st.att.x = s.att.x; st.att.y = s.att.y; st.att.z = s.att.z; st.att.w = s.att.w;
     st.mode = Math.max(0, MODES.indexOf(s.mode));
     st.flags = (me.dead ? FLAG_DEAD : 0) | (s.boostTime > 0 ? FLAG_BOOST : 0) | (s.iframes > 0 ? FLAG_IFRAME : 0)
-      | (me.firing ? (me.weapons.weapon === 'drill' ? FLAG_DRILL : FLAG_FIRE) : 0);
+      | (me.firing && me.weapons.weapon !== 'build' ? (me.weapons.weapon === 'drill' ? FLAG_DRILL : FLAG_FIRE) : 0);
     st.hp = s.hp;
     c.update(st, manager ? this.host.mobs() : null);
 

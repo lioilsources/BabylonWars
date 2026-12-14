@@ -19,10 +19,21 @@ import {
   cleanName, NET, PROTO, PTS, type BestRoles, type ClientMsg, type FightInfo, type FighterInfo, type FlagEvent, type FlagGame, type FlagInfo, type FlagMode, type ServerMsg,
 } from './protocol';
 import { pickArena } from '../sim/arena';
+import { BUILD, buildRule } from '../sim/build';
+import { plateCells, sphereCells } from '../voxel/armor';
+import { decayOp, EDIT_Q, isOrdered, OP_DEGRADE, OP_PLATE, OP_REPAIR, opSize, readOp, writeOp, type EditOp } from './edits';
+
+/** role (index do MODES): stavitel staví a opravuje, ženista vrtá pancíř */
+const ROLE_SUB = 0, ROLE_SPACE = 2;
+
+/** Buňka pancíře v místnosti: úroveň, tým a hráč, který ji postavil */
+interface ArmorCell { l: number; team: 1 | 2; by: number }
 
 interface Fighter extends FighterInfo {
   /** do kdy je chráněný po spawnu; žetony zásahů; kdo ho kdy naposled zasáhl (asistence) */
   protect: number; htokens: number; hrefill: number; dmg: Map<number, number>;
+  /** zásobník plátů (spojitě doplňovaný od magAt); pohlcené zásahy a body za ně; obnovené úrovně; rozbité buňky soupeře */
+  mag: number; magAt: number; absorbed: number; armorPts: number; repaired: number; broken: number;
 }
 
 /**
@@ -31,10 +42,14 @@ interface Fighter extends FighterInfo {
  */
 interface Flag extends FlagInfo { nopick: number; nopickUntil: number; carriers: Set<number>; passBy: number; passAt: number }
 
-/** Zápas o vlajku v místnosti; hold = kdy se příště počítá výdrž obránců */
-interface Game extends Omit<FlagGame, 'flags'> { flags: Flag[]; hold: number }
+/**
+ * Zápas o vlajku v místnosti; hold = kdy se příště počítá výdrž obránců;
+ * plates = postavené pláty týmů v kole; decay = příští rozpad pancíře v prodloužení
+ */
+interface Game extends Omit<FlagGame, 'flags'> { flags: Flag[]; hold: number; plates: [number, number]; decay: number }
 
-interface Fight { at: number; end: number; score: [number, number]; f: Map<number, Fighter>; game?: Game; started: number }
+/** armor = pancíř postavený v zápase („x,y,z“ → buňka); místnost ho počítá stejně jako klienti */
+interface Fight { at: number; end: number; score: [number, number]; f: Map<number, Fighter>; game?: Game; started: number; armor: Map<string, ArmorCell> }
 
 /** Výsledek zápasu pro D1 (zapisuje lobby; identitu ověří podle tokenu) */
 export interface MatchResult {
@@ -202,6 +217,8 @@ export class RoomCore {
     if (g) {
       for (const fl of g.flags) if (fl.s === 2 && now >= fl.until) { this.flagHome(fl, g); this.sendFight({ k: 'return', id: 0, f: fl.team }); }
       if (now >= g.hold) this.holdPoints(this.fight!, g, now);
+      // prodloužení: stavět nejde a pancíř se rozpadá
+      if (g.ot && now >= g.decay) { g.decay += BUILD.DECAY_MS; this.decayArmor(1); }
       if (this.fight?.game === g && now >= g.rend) this.endRound(this.fight!, { k: 'round', id: 0 });
     }
     const f = this.fight;
@@ -233,6 +250,8 @@ export class RoomCore {
     for (const e of list) {
       if (this.log.length >= NET.EDIT_CAP || p.etokens < 1) break;
       p.etokens--;
+      const op = e.op[0] >= OP_PLATE ? readOp(new DataView(e.op.buffer, e.op.byteOffset, e.op.byteLength), 0) : null;
+      if (op && isOrdered(op.kind) && !this.armorEdit(p, op)) continue;
       const entry = logEntry(p.id, e.cid, e.op);
       this.log.push(entry);
       accepted.push(entry);
@@ -240,6 +259,85 @@ export class RoomCore {
     if (!accepted.length) return;
     const buf = encodeEdits(first, accepted);
     for (const o of this.players.values()) if (o.hello) this.io.send(o.id, buf);
+  }
+
+  /** Úprava od místnosti (rozpad pancíře): autor 0, mimo žetony */
+  private roomEdit(op: EditOp): void {
+    if (this.log.length >= NET.EDIT_CAP) return;
+    const bytes = new Uint8Array(opSize(op));
+    writeOp(new DataView(bytes.buffer), 0, op);
+    const entry = logEntry(0, 0, bytes);
+    this.log.push(entry);
+    const buf = encodeEdits(this.log.length, [entry]);
+    for (const o of this.players.values()) if (o.hello) this.io.send(o.id, buf);
+  }
+
+  /** Všechen pancíř o `levels` úrovní slabší (u klientů i v mapě zápasu) */
+  private decayArmor(levels: number): void {
+    const f = this.fight;
+    if (f) for (const [k, c] of f.armor) { c.l -= levels; if (c.l <= 0) f.armor.delete(k); }
+    this.roomEdit(decayOp(levels));
+  }
+
+  /**
+   * Operace pancíře od hráče. Plát a oprava: stavitel v zápase o vlajku,
+   * mimo prodloužení, zásobník, strop týmu a pravidla místa. Vrták: v zápase
+   * jen ženista; body za rozbitý pancíř soupeře a majiteli za pohlcený zásah.
+   * Mimo zápas o vlajku smí jen vrták (bez bodů). false = do logu nejde.
+   */
+  private armorEdit(p: Player, op: EditOp): boolean {
+    const f = this.fight, g = f?.game, now = this.now();
+    if (op.kind !== OP_PLATE && op.kind !== OP_REPAIR && op.kind !== OP_DEGRADE) return false; // rozpad posílá jen místnost
+    if (!f || !g) return op.kind === OP_DEGRADE;
+    const x = this.live(p.id);
+    if (!x || !p.body) return false;
+    const px = op.pts[0] / EDIT_Q, py = op.pts[1] / EDIT_Q, pz = op.pts[2] / EDIT_Q;
+    bodyPos(p.body, this.pa);
+    const reach = Math.hypot(px - this.pa.x, py - this.pa.y, pz - this.pa.z);
+    if (op.kind === OP_DEGRADE) {
+      if (x.role !== ROLE_SPACE || reach > NET.HIT_RANGE) return false;
+      const cells: [string, ArmorCell][] = [];
+      sphereCells(px, py, pz, op.r / EDIT_Q, (cx, cy, cz) => { const k = `${cx},${cy},${cz}`, c = f.armor.get(k); if (c) cells.push([k, c]); });
+      // vlastní pancíř se nerozbíjí (zazdění, sabotáž)
+      if (cells.length && cells.every(([, c]) => c.team === x.team)) return false;
+      const owners = new Set<number>();
+      for (const [k, c] of cells) {
+        if (c.team !== x.team) owners.add(c.by);
+        if (--c.l > 0) continue;
+        f.armor.delete(k);
+        if (c.team !== x.team && ++x.broken % 9 === 0) x.pts += PTS.PLATE_KILL;
+      }
+      for (const id of owners) {
+        const o = f.f.get(id);
+        if (!o || ++o.absorbed % PTS.ARMOR_HITS || o.armorPts >= PTS.ARMOR_CAP) continue;
+        o.pts += PTS.ARMOR; o.armorPts += PTS.ARMOR;
+      }
+      return true;
+    }
+    // stavěč: zásah do 20 m (dosah + pohyb mezi stavy)
+    if (x.role !== ROLE_SUB || g.ot || now >= g.rend || reach > BUILD.REACH + 6) return false;
+    x.mag = Math.min(BUILD.MAG, x.mag + (now - x.magAt) / BUILD.REFILL_MS);
+    x.magAt = now;
+    if (op.kind === OP_PLATE) {
+      const i = x.team - 1;
+      if (x.mag < 1 || g.plates[i] >= BUILD.TEAM_CAP || buildRule(g.arena, x.team, px, py, pz)) return false;
+      const c = plateCells(Math.round(px), Math.round(py), Math.round(pz), op.r - 1);
+      for (let j = 0; j < c.length; j += 3) f.armor.set(`${c[j]},${c[j + 1]},${c[j + 2]}`, { l: 3, team: x.team, by: x.id });
+      x.mag -= 1;
+      g.plates[i]++;
+      return true;
+    }
+    if (x.mag < BUILD.REPAIR_COST) return false;
+    let gain = 0;
+    sphereCells(px, py, pz, op.r / EDIT_Q, (cx, cy, cz) => {
+      const c = f.armor.get(`${cx},${cy},${cz}`);
+      if (c && c.l < 3) { gain += 3 - c.l; c.l = 3; }
+    });
+    if (!gain) return false;
+    x.mag -= BUILD.REPAIR_COST;
+    x.pts += PTS.REPAIR * (Math.floor((x.repaired + gain) / 9) - Math.floor(x.repaired / 9));
+    x.repaired += gain;
+    return true;
   }
 
   private save(force: boolean): void {
@@ -319,7 +417,7 @@ export class RoomCore {
     // Obléhání a CTF: horní mez konce (s prodloužením); skončí v finishFight
     const len = mode === 'siege' ? 2 * (NET.SIEGE_PREP_MS + NET.SIEGE_ROUND_MS) + NET.SIEGE_SWAP_MS
       : mode === 'ctf' ? NET.CTF_MS + NET.OT_MS : NET.FIGHT_MS;
-    const f: Fight = { at, end: at + len, score: [0, 0], f: new Map(), started: now };
+    const f: Fight = { at, end: at + len, score: [0, 0], f: new Map(), started: now, armor: new Map() };
     let i = 0;
     for (const o of [...this.players.values()].filter((q) => q.hello).sort((a, b) => a.id - b.id))
       this.enlist(f, o.id, (i++ % 2 + 1) as 1 | 2, at);
@@ -329,11 +427,13 @@ export class RoomCore {
       f.game = {
         mode, arena, round: 0, def: mode === 'siege' ? 1 : 0, start: at, play: at, rend: at + NET.CTF_MS,
         flags: mode === 'siege' ? [flag(1)] : [flag(1), flag(2)],
-        caps: [0, 0], best: [-1, -1], near: [-1, -1], ot: false, hold: at + NET.HOLD_MS,
+        caps: [0, 0], best: [-1, -1], near: [-1, -1], ot: false, hold: at + NET.HOLD_MS, plates: [0, 0], decay: 0,
       };
       if (mode === 'siege') this.newRound(f, 0, at);
     }
     this.fight = f;
+    // zápas o vlajku začíná bez pancíře (zbytky z minula zmizí)
+    if (mode) this.decayArmor(3);
     this.sendFight();
   }
 
@@ -349,6 +449,9 @@ export class RoomCore {
     f.at = start;                       // vlny respawnu se počítají od začátku kola
     g.flags[0].team = g.def;
     this.flagHome(g.flags[0], g);
+    g.plates = [0, 0];
+    // druhé kolo: strany se mění, pevnost obránců prvního kola zmizí
+    if (round === 1) { f.armor.clear(); this.decayArmor(3); }
     for (const x of f.f.values()) x.back = x.team === g.def ? g.start : g.play;
   }
 
@@ -362,6 +465,7 @@ export class RoomCore {
     if (g.mode === 'ctf' && ev.k === 'round' && !g.ot && g.caps[0] === g.caps[1]) {
       g.ot = true;
       g.rend += NET.OT_MS;
+      g.decay = this.now() + BUILD.DECAY_MS;
       this.sendFight({ k: 'ot', id: 0 });
       return;
     }
@@ -503,6 +607,7 @@ export class RoomCore {
     f.f.set(id, {
       id, team, kills: 0, deaths: 0, hp: hullOf(role), back, pts: 0, caps: 0, role,
       protect: back + NET.PROTECT_MS, htokens: NET.HIT_BURST, hrefill: this.now(), dmg: new Map(),
+      mag: BUILD.MAG, magAt: this.now(), absorbed: 0, armorPts: 0, repaired: 0, broken: 0,
     });
   }
 

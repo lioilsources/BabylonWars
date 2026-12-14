@@ -76,6 +76,10 @@ add('doggiowars:crystal', { tiles: ['doggiowars_crystal.png'], light: 12 });
 add('doggiowars:basalt', { tiles: ['doggiowars_basalt.png'] });
 add('doggiowars:mossy_stone', { tiles: ['doggiowars_mossy_stone.png'] });
 
+// --- opevnění (M6 plánu 01): pancíř ve třech úrovních, jen z úprav hráčů ---
+// Musí zůstat na konci registru: id ostatních nodů se nesmí posunout.
+for (const l of [3, 2, 1]) add(`dw:armor_${l}`, { tiles: [`dw_armor_${l}.png`] });
+
 export const NODES: readonly NodeDef[] = DEFS;
 export const AIR = 0;
 const byName = new Map(DEFS.map((d, i) => [d.name, i]));
