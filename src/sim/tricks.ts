@@ -44,7 +44,7 @@ export type SimEvent =
   /** poškození v zápasu v místnosti: o životech rozhoduje místnost (Sim.roomHp) */
   | { type: 'hurt'; damage: number }
   | { type: 'shot'; x: number; y: number; z: number; drill: boolean }
-  | { type: 'build'; x: number; y: number; z: number; dx: number; dy: number; dz: number }
+  | { type: 'build'; x: number; y: number; z: number; dx: number; dy: number; dz: number; tower: boolean }
   | { type: 'impact'; x: number; y: number; z: number; dx: number; dy: number; dz: number; r: number; len: number }
   | { type: 'carve'; pts: number[]; r: number }
   | { type: 'checkpoint' }

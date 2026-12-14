@@ -40,8 +40,8 @@ export interface Bullet {
   drill: boolean;
 }
 
-/** build = stavěč stavitele (M6): žádná kulka, jen událost 'build' pro hru */
-export type WeaponKind = 'gun' | 'drill' | 'build';
+/** build = stavěč stavitele, tower = radarová věž (M6): žádná kulka, jen událost 'build' pro hru */
+export type WeaponKind = 'gun' | 'drill' | 'build' | 'tower';
 
 export class Weapons {
   readonly bullets: Bullet[] = Array.from({ length: MAX_BULLETS }, () => ({ alive: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, ttl: 0, drill: false }));
@@ -73,11 +73,12 @@ export class Weapons {
   /** Spoušť jednou za tick: palba vybranou zbraní + nádrž vrtáku */
   trigger(firing: boolean, s: ShipState, dt: number, ev: SimEvent[]): void {
     this.plates = Math.min(BUILD.MAG, this.plates + dt * 1000 / BUILD.REFILL_MS);
-    if (this.weapon === 'build') {
+    if (this.weapon === 'build' || this.weapon === 'tower') {
       if (firing && this.cooldown <= 0) {
-        this.cooldown = BUILD.COOLDOWN;
+        const tower = this.weapon === 'tower';
+        this.cooldown = tower ? BUILD.TOWER_COOLDOWN : BUILD.COOLDOWN;
         const n = qaxis(this.nose, s.att, 2);
-        ev.push({ type: 'build', x: s.pos.x, y: s.pos.y, z: s.pos.z, dx: n.x, dy: n.y, dz: n.z });
+        ev.push({ type: 'build', x: s.pos.x, y: s.pos.y, z: s.pos.z, dx: n.x, dy: n.y, dz: n.z, tower });
       }
       firing = false;
     }

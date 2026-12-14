@@ -7,7 +7,7 @@ import {
 import { NET, PTS } from '../src/net/protocol';
 import { RoomClient } from '../src/net/room-client';
 import { RoomCore } from '../src/net/room-core';
-import { aimBuild, BUILD, buildRule } from '../src/sim/build';
+import { aimBuild, BUILD, buildRule, inSight } from '../src/sim/build';
 import { pickArena } from '../src/sim/arena';
 import { Weapons } from '../src/sim/weapons';
 import { createShip } from '../src/sim/flight';
@@ -108,6 +108,14 @@ describe('stavěč', () => {
     expect(wp.weapon).toBe('gun');
   });
 
+  it('radar na dohled: do 250 m od spoluhráče nebo 300 m od věže', () => {
+    const o = { x: 0, y: 0, z: 0 };
+    expect(inSight({ x: 240, y: 0, z: 0 }, [o], null)).toBe(true);
+    expect(inSight({ x: 260, y: 0, z: 0 }, [o], null)).toBe(false);
+    expect(inSight({ x: 260, y: 0, z: 0 }, [], { x: 0, y: 0, z: 0 })).toBe(true);
+    expect(inSight({ x: 310, y: 0, z: 0 }, [o], o)).toBe(false);
+  });
+
   it('pravidla místa: do 80 m od vlastní vlajky, ne u ní, ne u spawnu', () => {
     const ar = pickArena(SEED), f = ar.spot[0];
     expect(buildRule(ar, 1, f.x + 20, f.y, f.z)).toBeNull();
@@ -203,5 +211,49 @@ describe('pancíř v místnosti (Obléhání)', () => {
     net.run(NET.SIEGE_ROUND_MS, step);
     expect(wa.edits.armorCells()).toHaveLength(0);
     expect(wb.edits.armorCells()).toHaveLength(0);
+  });
+});
+
+describe('radarová věž a léčení (místnost)', () => {
+  it('věž: jedna na tým, stojí pláty, soupeř ji zničí (body); stavitel léčí spoluhráče do 15 m', () => {
+    const net = new Net();
+    const a = net.connect('Ana'), b = net.connect('Bo'), c = net.connect('Cyd');   // týmy 1, 2, 1
+    const ar = pickArena(SEED), f = ar.spot[0];
+    const pos = [{ x: f.x + 20, y: f.y + 6, z: f.z }, { x: f.x + 60, y: f.y + 6, z: f.z }, { x: f.x + 28, y: f.y + 6, z: f.z }];
+    const step = (): void => [a, b, c].forEach((cl, k) => cl.update(st(pos[k].x, pos[k].y + Math.sin(net.now / 400) * 0.3, pos[k].z)));
+    const room = net.room as unknown as { fight: { f: Map<number, { pts: number; hp: number }>; game: { towers: ({ hp: number } | null)[] } } };
+    net.run(1000, step);
+    a.role(0); b.role(2); c.role(1);
+    net.run(200, step);
+    a.ctf();
+    net.run(NET.FIGHT_DELAY + 500, step);
+    a.tower(f.x + 22, f.y + 1, f.z);
+    a.tower(f.x + 24, f.y + 1, f.z);                          // druhá věž ne
+    b.tower(f.x + 22, f.y + 1, f.z);                          // ženista nestaví
+    net.run(300, step);
+    const g = room.fight.game;
+    expect(g.towers[0]).toMatchObject({ hp: BUILD.TOWER_HP });
+    expect(g.towers[1]).toBeNull();
+    const ev = (cl: RoomClient) => cl.events.filter((e) => e.type === 'fight').map((e) => (e as { ev?: { k: string } }).ev?.k).filter(Boolean);
+    expect(ev(b)).toContain('tower');
+    // soupeř ji sestřelí: kanón 8 → 8 zásahů (kadence žetonů)
+    for (let i = 0; i < 12; i++) { b.towerHit(1, false); net.run(200, step); }
+    expect(g.towers[0]).toBeNull();
+    expect(ev(a)).toContain('towerDown');
+    expect(room.fight.f.get(b.id)!.pts).toBe(PTS.TOWER_KILL);
+    // léčení: Cyd (stíhačka, trup 70) dostane zásah a stojí 8 m od stavitele
+    c.hurt(30);
+    net.run(300, step);
+    const hp0 = room.fight.f.get(c.id)!.hp;
+    expect(hp0).toBe(40);
+    net.run(4100, step);
+    expect(room.fight.f.get(c.id)!.hp).toBeGreaterThanOrEqual(hp0 + 4 * BUILD.HEAL_HP);
+    net.run(4000, step);
+    expect(room.fight.f.get(c.id)!.hp).toBe(70);              // nejvýš plný trup
+    expect(room.fight.f.get(a.id)!.pts).toBe(3 * PTS.HEAL);   // 30 bodů trupu
+    // daleko (> 15 m) neléčí
+    c.hurt(20); pos[2].x = f.x + 60;
+    net.run(3000, step);
+    expect(room.fight.f.get(c.id)!.hp).toBe(50);
   });
 });

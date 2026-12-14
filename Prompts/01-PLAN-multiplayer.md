@@ -496,8 +496,10 @@ Obléhání útočníci aspoň ve třech vlajku donesou a aspoň ve třech ne
 (plát, oprava, zásobník, pravidla stavby v místnosti), vrták × pancíř,
 nástroje podle role, operace pancíře v logu (v pořadí logu i u autora),
 rozpad pancíře na začátku zápasu, ve druhém kole a v prodloužení, body
-za pancíř, opravy a zničené pláty (`docs/multiplayer.md`). Zbývá radar
-na dohled a radarová věž, léčení spoluhráčů, průraz a akceptace.
+za pancíř, opravy a zničené pláty (`docs/multiplayer.md`). Druhá část
+hotová taky: radar na dohled, radarová věž (zničitelná, 20 bodů), léčení
+spoluhráčů stavitelem, náhled stavby. Zbývá body za průraz (aréna nemá
+komnatu) a akceptace deseti zápasy.
 
 ### M7 — Aby nebylo prázdno (L, po částech)
 Boti, monstra s životy a útokem a mód Obrana ostrova, duchové a denní výzva,

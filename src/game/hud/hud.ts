@@ -103,7 +103,7 @@ export class Hud {
   update(sim: Sim, opts: { radar: boolean; attitude: boolean; control: string }, blips: Blip[] = [], pad = false): void {
     const s = sim.ship, sub = s.mode === 'sub';
     const w = sim.weapons;
-    const plates = w.weapon === 'build' ? `   ·   ${t('hud.plates', Math.floor(w.plates), BUILD.MAG)}` : '';
+    const plates = w.weapon === 'build' || w.weapon === 'tower' ? `   ·   ${t('hud.plates', Math.floor(w.plates), BUILD.MAG)}` : '';
     this.set(this.mode, `${t(`mode.${s.mode}` as I18nKey)}   ·   ${t(`weapon.${w.weapon}` as I18nKey)}${plates}\n${t(pad ? 'hud.modePad' : 'hud.modeKey')}`);
     const dm = Math.round(w.drill * 10);
     for (let i = 0; i < 10; i++) this.drill[i].classList.toggle('on', i < dm);

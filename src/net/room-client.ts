@@ -232,6 +232,9 @@ export class RoomClient {
   siege(): void { if (this.joined) this.out({ t: 'siege' }); }
 
   ctf(): void { if (this.joined) this.out({ t: 'ctf' }); }
+  /** radarová věž (pata) a zásah cizí věže */
+  tower(x: number, y: number, z: number): void { if (this.joined) this.out({ t: 'tower', x, y, z }); }
+  towerHit(team: number, drill: boolean): void { if (this.joined) this.out({ t: 'thit', team, w: drill ? 1 : 0 }); }
   /** nosič vlajku odhodí (přihrávka) */
   drop(): void { if (this.joined) this.out({ t: 'drop' }); }
   hit(id: number, drill: boolean): void { if (this.joined) this.out({ t: 'hit', id, w: drill ? 1 : 0 }); }
