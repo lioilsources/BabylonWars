@@ -8,10 +8,16 @@
 // Výsledky (M5): POST /hello = identita hráče (id + HMAC token, klíč v úložišti
 // lobby), konec zápasu pošle místnost lobby a to ho zapíše do D1 (vazba DB);
 // GET /top?mode=&week=1 = žebříček (zápasy s aspoň RANKED_MIN hráči, 60 s v paměti).
+// Denní výzva (M7): POST /daily = výsledek jízdy (+ duch, base64), GET /daily?day=
+// = žebříček dne, GET /ghost?day= = duch nejlepší jízdy dne. Čtení hlídá limit
+// na adresu (NET.READS_PER_MIN), zápisy limit na hráče (DAILY.POSTS_PER_HOUR).
 // Boti (M7): dokud v místnosti hrají boti, objekt tiká po BOTS.TICK_MS (setInterval;
 // objekt pak nespí, ale při zápasu nespí ani tak). Bez botů žádný časovač.
 import { DurableObject } from 'cloudflare:workers';
-import { NET, PROTO, ROOM_CODE_RE } from '../../src/net/protocol';
+import { NET, PROTO, ROOM_CODE_RE, cleanName } from '../../src/net/protocol';
+import { DAILY, DAY_RE, checkDaily, dayKey } from '../../src/net/daily';
+import { RateLimit } from '../../src/net/limits';
+import { GHOST, decodeGhost, fromB64 } from '../../src/sim/ghost';
 import { hmacKey, signId, verifyId } from '../../src/net/identity';
 import { MODES } from '../../src/net/codec';
 import { LobbyCore, type LobbyInfo } from '../../src/net/lobby-core';
@@ -28,15 +34,26 @@ export interface Env {
 }
 
 export interface TopRow { nick: string; pts: number; games: number; caps: number }
+export interface DailyRow { nick: string; time: number; tries: number }
+export interface DailyGhost { nick: string; time: number; ghost: string }
+/** Výsledek POST /daily: nejlepší čas hráče dne a jeho pořadí */
+export type DailyPost = { ok: true; best: number; rank: number; improved: boolean } | { ok: false; err: 'bad' | 'auth' | 'limit' | 'db' };
 
 const lobbyOf = (env: Env): DurableObjectStub<Lobby> => env.LOBBY.get(env.LOBBY.idFromName('main'));
 
 /** JSON pro hru z povoleného původu (CORS); jiné původy odpověď nepřečtou */
-function json(data: unknown, origin: string, env: Env): Response {
+function json(data: unknown, origin: string, env: Env, status = 200): Response {
   const h: Record<string, string> = { 'content-type': 'application/json', 'cache-control': 'no-store' };
   if (env.ALLOWED_ORIGINS.split(',').includes(origin)) { h['access-control-allow-origin'] = origin; h.vary = 'Origin'; }
-  return new Response(JSON.stringify(data), { headers: h });
+  return new Response(JSON.stringify(data), { status, headers: h });
 }
+
+/** null z lobby = vyčerpaný limit dotazů */
+const limited = (data: unknown, origin: string, env: Env): Response =>
+  data === null ? json({ err: 'limit' }, origin, env, 429) : json(data, origin, env);
+
+/** Tělo POST /daily: výsledek s duchem má desítky kB; větší odmítni hned */
+const DAILY_BODY_MAX = 64 * 1024;
 
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
@@ -46,10 +63,29 @@ export default {
     if (url.pathname === '/lobby' && req.method === 'GET') return json(await lobbyOf(env).info(), origin, env);
     if (url.pathname === '/quick' && req.method === 'POST') return json({ code: await lobbyOf(env).quick() }, origin, env);
     if (url.pathname === '/hello' && req.method === 'POST') return json(await lobbyOf(env).hello(), origin, env);
+    const ip = req.headers.get('CF-Connecting-IP') ?? '';
     if (url.pathname === '/top' && req.method === 'GET') {
       const mode = url.searchParams.get('mode') ?? 'ctf';
       if (!['fight', 'siege', 'ctf', 'defense'].includes(mode)) return new Response('bad mode', { status: 400 });
-      return json(await lobbyOf(env).top(mode, url.searchParams.get('week') === '1'), origin, env);
+      return limited(await lobbyOf(env).top(mode, url.searchParams.get('week') === '1', ip), origin, env);
+    }
+    if (url.pathname === '/daily' || url.pathname === '/ghost') {
+      if (req.method === 'POST' && url.pathname === '/daily') {
+        // CORS: jednoduchý požadavek (text/plain), takže bez preflightu
+        const len = Number(req.headers.get('content-length') ?? 0);
+        if (len > DAILY_BODY_MAX) return json({ ok: false, err: 'bad' }, origin, env, 413);
+        const text = await req.text();
+        if (text.length > DAILY_BODY_MAX) return json({ ok: false, err: 'bad' }, origin, env, 413);
+        let body: unknown = null;
+        try { body = JSON.parse(text); } catch { /* níž jako špatné tělo */ }
+        const r = await lobbyOf(env).daily(body);
+        return json(r, origin, env, r.ok ? 200 : r.err === 'limit' ? 429 : 400);
+      }
+      if (req.method !== 'GET') return new Response('method', { status: 405 });
+      const day = url.searchParams.get('day') ?? dayKey(Date.now());
+      if (!DAY_RE.test(day)) return new Response('bad day', { status: 400 });
+      const lobby = lobbyOf(env);
+      return limited(url.pathname === '/daily' ? await lobby.dailyTop(day, ip) : await lobby.ghost(day, ip), origin, env);
     }
     const m = /^\/room\/([^/]+)$/.exec(url.pathname);
     if (!m || !ROOM_CODE_RE.test(m[1])) return new Response('not found', { status: 404 });
@@ -162,6 +198,10 @@ export class Lobby extends DurableObject<Env> {
   private key: Promise<CryptoKey> | null = null;
   private schema: Promise<unknown> | null = null;
   private tops = new Map<string, { at: number; rows: TopRow[] }>();
+  /** žebříček a duch dne v paměti; lepší čas je zneplatní */
+  private days = new Map<string, { at: number; rows?: DailyRow[]; ghost?: DailyGhost | null }>();
+  private reads = new RateLimit(NET.READS_PER_MIN, 60_000, () => Date.now());
+  private posts = new RateLimit(DAILY.POSTS_PER_HOUR, 3_600_000, () => Date.now());
 
   private keyOf(): Promise<CryptoKey> {
     this.key ??= (async () => {
@@ -206,8 +246,9 @@ export class Lobby extends DurableObject<Env> {
     ]);
   }
 
-  /** Žebříček módu (celkově, nebo za posledních 7 dní); TOP_CACHE_MS v paměti */
-  async top(mode: string, week: boolean): Promise<TopRow[]> {
+  /** Žebříček módu (celkově, nebo za posledních 7 dní); TOP_CACHE_MS v paměti; null = limit */
+  async top(mode: string, week: boolean, ip = ''): Promise<TopRow[] | null> {
+    if (!this.reads.take(ip)) return null;
     const db = this.env.DB, k = `${mode}:${week}`, now = Date.now(), hit = this.tops.get(k);
     if (!db) return [];
     if (hit && now - hit.at < NET.TOP_CACHE_MS) return hit.rows;
@@ -220,6 +261,94 @@ export class Lobby extends DurableObject<Env> {
     ).bind(mode, NET.RANKED_MIN, week ? now - 7 * 86_400_000 : 0, NET.TOP_ROWS).all<TopRow>();
     this.tops.set(k, { at: now, rows: results });
     return results;
+  }
+
+  /** Záznam dne v paměti (čerstvý, nebo nový prázdný) */
+  private dayCache(day: string): { at: number; rows?: DailyRow[]; ghost?: DailyGhost | null } {
+    const now = Date.now();
+    let c = this.days.get(day);
+    if (!c || now - c.at >= DAILY.CACHE_MS) {
+      if (this.days.size > 8) this.days.clear(); // drží se jen pár posledních dní
+      c = { at: now };
+      this.days.set(day, c);
+    }
+    return c;
+  }
+
+  /** Žebříček denní výzvy (nejlepší čas hráče, počet pokusů); null = limit */
+  async dailyTop(day: string, ip = ''): Promise<{ day: string; rows: DailyRow[] } | null> {
+    if (!this.reads.take(ip)) return null;
+    const db = this.env.DB;
+    if (!db) return { day, rows: [] };
+    const c = this.dayCache(day);
+    if (!c.rows) {
+      await this.ensureSchema(db);
+      const { results } = await db.prepare(
+        `SELECT p.nick AS nick, d.time AS time, d.tries AS tries
+         FROM daily_results d JOIN players p ON p.id = d.player_id
+         WHERE d.day = ? ORDER BY d.time ASC LIMIT ?`,
+      ).bind(day, DAILY.ROWS).all<DailyRow>();
+      c.rows = results;
+    }
+    return { day, rows: c.rows };
+  }
+
+  /** Duch nejlepší jízdy dne (base64, src/sim/ghost.ts); {} = zatím žádný; null = limit */
+  async ghost(day: string, ip = ''): Promise<DailyGhost | Record<string, never> | null> {
+    if (!this.reads.take(ip)) return null;
+    const db = this.env.DB;
+    if (!db) return {};
+    const c = this.dayCache(day);
+    if (c.ghost === undefined) {
+      await this.ensureSchema(db);
+      c.ghost = await db.prepare(
+        `SELECT p.nick AS nick, d.time AS time, d.ghost AS ghost
+         FROM daily_results d JOIN players p ON p.id = d.player_id
+         WHERE d.day = ? AND d.ghost IS NOT NULL ORDER BY d.time ASC LIMIT 1`,
+      ).bind(day).first<DailyGhost>();
+    }
+    return c.ghost ?? {};
+  }
+
+  /**
+   * Výsledek denní výzvy: ověří identitu a hrubé meze (checkDaily), zapíše
+   * pokus; čas a duch se přepíšou jen lepší jízdou. Duch musí jít přečíst
+   * a délkou sedět k času, jinak se uloží čas bez ducha.
+   */
+  async daily(body: unknown): Promise<DailyPost> {
+    const db = this.env.DB;
+    const b = (body ?? {}) as { pid?: unknown; tok?: unknown; nick?: unknown; day?: unknown; time?: unknown; cp?: unknown; cpTotal?: unknown; ghost?: unknown };
+    if (typeof b.pid !== 'string' || typeof b.tok !== 'string' || b.pid.length > 64 || b.tok.length > 128) return { ok: false, err: 'auth' };
+    const r = { day: b.day, time: b.time, cp: b.cp, cpTotal: b.cpTotal } as Record<string, unknown>;
+    const now = Date.now();
+    if (!checkDaily(r, now)) return { ok: false, err: 'bad' };
+    if (!(await verifyId(await this.keyOf(), b.pid, b.tok))) return { ok: false, err: 'auth' };
+    if (!this.posts.take(b.pid)) return { ok: false, err: 'limit' };
+    if (!db) return { ok: false, err: 'db' };
+    let ghost: string | null = null;
+    if (typeof b.ghost === 'string' && b.ghost.length <= DAILY_BODY_MAX) {
+      const pts = decodeGhost(fromB64(b.ghost) ?? new Uint8Array(0));
+      const dur = pts ? (pts.length / 3 - 1) * GHOST.STEP : -1;
+      if (pts && pts.length && Math.abs(dur - r.time) <= 2) ghost = b.ghost;
+    }
+    await this.ensureSchema(db);
+    const old = await db.prepare('SELECT time FROM daily_results WHERE day = ? AND player_id = ?').bind(r.day, b.pid).first<{ time: number }>();
+    const improved = !old || r.time < old.time;
+    await db.batch([
+      db.prepare('INSERT INTO players (id, nick, created_at, last_seen) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET nick = excluded.nick, last_seen = excluded.last_seen')
+        .bind(b.pid, cleanName(b.nick), now, now),
+      db.prepare(
+        `INSERT INTO daily_results (day, player_id, time, tries, at, ghost) VALUES (?, ?, ?, 1, ?, ?)
+         ON CONFLICT(day, player_id) DO UPDATE SET tries = tries + 1,
+           ghost = CASE WHEN excluded.time < time THEN excluded.ghost ELSE ghost END,
+           at = CASE WHEN excluded.time < time THEN excluded.at ELSE at END,
+           time = MIN(time, excluded.time)`,
+      ).bind(r.day, b.pid, r.time, now, ghost),
+    ]);
+    if (improved) this.days.delete(r.day);
+    const best = improved ? r.time : old.time;
+    const ahead = await db.prepare('SELECT COUNT(*) AS n FROM daily_results WHERE day = ? AND time < ?').bind(r.day, best).first<{ n: number }>();
+    return { ok: true, best, rank: (ahead?.n ?? 0) + 1, improved };
   }
 
   report(code: string, players: number, pub: boolean): void {
@@ -269,5 +398,8 @@ const SCHEMA = [
   'CREATE TABLE IF NOT EXISTS players (id TEXT PRIMARY KEY, nick TEXT NOT NULL, created_at INTEGER NOT NULL, last_seen INTEGER NOT NULL)',
   'CREATE TABLE IF NOT EXISTS matches (id TEXT PRIMARY KEY, mode TEXT NOT NULL, seed INTEGER NOT NULL, started_at INTEGER NOT NULL, duration_s INTEGER NOT NULL, score_a INTEGER NOT NULL, score_b INTEGER NOT NULL, players INTEGER NOT NULL, proto INTEGER NOT NULL)',
   'CREATE INDEX IF NOT EXISTS matches_mode_time ON matches (mode, started_at)',
+  // denní výzva (M7): jeden řádek na hráče a den, nejlepší čas a jeho duch (base64)
+  'CREATE TABLE IF NOT EXISTS daily_results (day TEXT NOT NULL, player_id TEXT NOT NULL, time REAL NOT NULL, tries INTEGER NOT NULL, at INTEGER NOT NULL, ghost TEXT, PRIMARY KEY (day, player_id))',
+  'CREATE INDEX IF NOT EXISTS daily_day_time ON daily_results (day, time)',
   'CREATE TABLE IF NOT EXISTS match_players (match_id TEXT NOT NULL, player_id TEXT NOT NULL, team INTEGER NOT NULL, class TEXT NOT NULL, points INTEGER NOT NULL, captures INTEGER NOT NULL, kills INTEGER NOT NULL, built INTEGER NOT NULL DEFAULT 0, breached INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (match_id, player_id))',
 ];

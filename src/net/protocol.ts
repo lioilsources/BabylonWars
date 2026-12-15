@@ -76,6 +76,7 @@ export const NET = {
   RANKED_MIN: 4,           // do žebříčku jdou zápasy s aspoň tolika hráči
   TOP_CACHE_MS: 60_000,    // žebříček drží lobby v paměti
   TOP_ROWS: 20,
+  READS_PER_MIN: 30,       // dotazů na žebříčky a ducha z jedné adresy za minutu (lobby)
 } as const;
 
 /** Body hráče (plán 01, §8); triky v PvP body nedávají */

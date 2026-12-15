@@ -67,6 +67,7 @@ import { identity, lobbyInfo, quickCode } from './net/lobby';
 import { NET, PROTO, type FlagGame } from '../net/protocol';
 import type { LobbyInfo } from '../net/lobby-core';
 import { ChatBridge } from './twitch';
+import { DailyRun, dailyFromUrl, dailyUrl } from './daily';
 import './hud/hud.css';
 
 const BASE = import.meta.env.BASE_URL;
@@ -164,6 +165,17 @@ async function boot(): Promise<void> {
     rabbit.material = m;
     rabbit.isVisible = false;
   }
+  // duch denní výzvy: průhledná modrá stíhačka nejlepší jízdy dne
+  const ghostShip = fighter.clone('ghost');
+  {
+    const m = (fighter.material as StandardMaterial).clone('ghostMat');
+    m.diffuseColor = Color3.FromHexString('#8fd3ff');
+    m.emissiveColor = Color3.FromHexString('#8fd3ff').scale(0.6);
+    m.alpha = 0.35;
+    ghostShip.material = m;
+    ghostShip.isVisible = false;
+  }
+  const ghostPos = vec3(), ghostAtt = quat();
   const particles = new Particles(scene);
   const effects = new Effects(particles);
   const debris = new Debris(scene, mats.avg, effects, world.isSolid);
@@ -311,7 +323,8 @@ async function boot(): Promise<void> {
       settings.mode = sim.ship.mode; save();
       return true;
     },
-    stopRace: () => sim.stopRace(),
+    stopRace: () => { daily.running = false; return sim.stopRace(); },
+    daily: () => startDaily(),
     species: SPECIES_NAMES,
     addBots: (n, ally) => {
       const near = nearestIsland(sim.ship.pos.x, sim.ship.pos.z, seed)?.isl ?? home;
@@ -473,6 +486,26 @@ async function boot(): Promise<void> {
   };
   // identita pro výsledky v D1: jednou od serveru, pak z localStorage
   if (net.configured) void identity(ROOMS_URL).then((id) => { net.ident = id; });
+
+  // Denní výzva (M7 část 3): ?daily=den ve světě dne; jinak ji /daily načte
+  const daily = new DailyRun({
+    roomsUrl: net.configured ? ROOMS_URL : '',
+    ident: () => net.ident,
+    nick: () => settings.pilotName,
+    say: (m) => konsole.say(m),
+    flash: (m, c) => hud.flash(m, c),
+    begin: (spec) => {
+      net.leave(false);
+      setRoomParam(null);
+      sim.stopRace();
+      teleport(spec.x, spec.y, spec.z, Math.atan2(spec.hx, spec.hz));
+      sim.startRaceAt(spec, spec.hx, spec.hz, spec.salt);
+      settings.mode = sim.ship.mode; save();
+    },
+  }, dailyFromUrl(params, seed, Date.now()));
+  const startDaily = (): void => {
+    if (!daily.start(Date.now())) location.assign(dailyUrl(location.href, Date.now()));
+  };
   net.setRole(settings.mode);
   /** tlačítko a d-pad →: bez zápasu ho založí, při zápasu ukáže tabulku */
   const fightButton = (): void => { if (net.fight) fightHud.toggleBoard(); else startMatch('fight'); };
@@ -576,6 +609,8 @@ async function boot(): Promise<void> {
     void keepAwake();
     clearTimeout(lobbyTimer);
     for (const ev of ['pointerdown', 'keydown'] as const) removeEventListener(ev, onGesture);
+    // stránka výzvy dne (?daily=): jízda začne prvním gestem
+    if (daily.spec && !daily.running && !sim.race) startDaily();
   };
   for (const ev of ['pointerdown', 'keydown'] as const) addEventListener(ev, onGesture);
   const enterRoom = (code: string, pub: boolean): void => {
@@ -611,6 +646,7 @@ async function boot(): Promise<void> {
     void pollLobby();
   }
   document.getElementById('b-solo')!.addEventListener('click', hideStart);
+  document.getElementById('b-daily')!.addEventListener('click', () => { hideStart(); if (!daily.running) startDaily(); });
   together.addEventListener('click', () => {
     together.disabled = true;
     void quickCode(ROOMS_URL).then((code) => {
@@ -894,6 +930,7 @@ async function boot(): Promise<void> {
       shipsView.snap();
       input.frameTicks(frame, k, ticks, TICK_DT);
       match.tick(frame, tilt(), TICK_DT);
+      if (sim.race) daily.sample(sim.race.time, sim.ship.pos);
       // monstra počítá správce (nebo hra mimo místnost); ostatní kreslí jeho
       if (net.localMonsters) {
         others.length = 0;
@@ -929,7 +966,8 @@ async function boot(): Promise<void> {
       else if (e.type === 'build') build(e.x, e.y, e.z, e.dx, e.dy, e.dz, e.tower);
       else if (e.type === 'carve') dig(alongOp(e.pts, e.r));
       else if (e.type === 'race_end') {
-        if (e.ok) net.raceResult(e.time, e.cp, e.cpTotal);
+        if (daily.running) void daily.ended(e.ok, e.time, e.cp, e.cpTotal);
+        else if (e.ok) net.raceResult(e.time, e.cp, e.cpTotal);
         konsole.say(e.ok ? t('race.finished', formatTime(e.time), e.cp, e.cpTotal, e.score) : t('race.failed'));
       }
       else if (e.type === 'crash') audio.play('dw_impact_crash', Math.min(1, 0.4 + e.damage / 40));
@@ -980,6 +1018,11 @@ async function boot(): Promise<void> {
       const r = race.rabbit;
       rabbit.position.set(r.pos.x, r.pos.y, r.pos.z);
       rabbit.rotationQuaternion!.set(r.att.x, r.att.y, r.att.z, r.att.w);
+    }
+    ghostShip.isVisible = race !== null && daily.ghostPose(race.time, ghostPos, ghostAtt);
+    if (ghostShip.isVisible) {
+      ghostShip.position.set(ghostPos.x, ghostPos.y, ghostPos.z);
+      ghostShip.rotationQuaternion!.set(ghostAtt.x, ghostAtt.y, ghostAtt.z, ghostAtt.w);
     }
     creaturesView.update(creatures.list);
     net.frame();
