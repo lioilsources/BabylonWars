@@ -16,7 +16,7 @@ import {
   type InEdit, type SnapEntry,
 } from './codec';
 import {
-  cleanName, NET, PROTO, PTS, type BestRoles, type ClientMsg, type FightInfo, type FighterInfo, type FlagEvent, type FlagGame, type FlagInfo, type FlagMode, type ServerMsg,
+  cleanName, NET, PROTO, PTS, type BestRoles, type TowerInfo, type ClientMsg, type FightInfo, type FighterInfo, type FlagEvent, type FlagGame, type FlagInfo, type FlagMode, type ServerMsg,
 } from './protocol';
 import { pickArena } from '../sim/arena';
 import { BUILD, buildRule } from '../sim/build';
@@ -34,6 +34,8 @@ interface Fighter extends FighterInfo {
   protect: number; htokens: number; hrefill: number; dmg: Map<number, number>;
   /** zásobník plátů (spojitě doplňovaný od magAt); pohlcené zásahy a body za ně; obnovené úrovně; rozbité buňky soupeře */
   mag: number; magAt: number; absorbed: number; armorPts: number; repaired: number; broken: number;
+  /** léčení (stavitel): kdy naposled, kolik trupu spoluhráčům celkem */
+  healAt: number; healed: number;
 }
 
 /**
@@ -46,7 +48,7 @@ interface Flag extends FlagInfo { nopick: number; nopickUntil: number; carriers:
  * Zápas o vlajku v místnosti; hold = kdy se příště počítá výdrž obránců;
  * plates = postavené pláty týmů v kole; decay = příští rozpad pancíře v prodloužení
  */
-interface Game extends Omit<FlagGame, 'flags'> { flags: Flag[]; hold: number; plates: [number, number]; decay: number }
+interface Game extends Omit<FlagGame, 'flags' | 'towers'> { flags: Flag[]; hold: number; plates: [number, number]; decay: number; towers: [TowerInfo | null, TowerInfo | null] }
 
 /** armor = pancíř postavený v zápase („x,y,z“ → buňka); místnost ho počítá stejně jako klienti */
 interface Fight { at: number; end: number; score: [number, number]; f: Map<number, Fighter>; game?: Game; started: number; armor: Map<string, ArmorCell> }
@@ -201,6 +203,7 @@ export class RoomCore {
     p.t = t;
     this.relay(p);
     if (had && this.fight?.game) this.flagStep(p);
+    if (this.fight?.game) this.heal(p);
     if (mobs && p.id === this.manager) {
       const buf = encodeMobs(t, mobs);
       for (const o of this.players.values()) if (o.hello && o.id !== p.id) this.io.send(o.id, buf);
@@ -381,6 +384,8 @@ export class RoomCore {
     if (m?.t === 'ctf' && p.hello) { this.startFight('ctf'); return; }
     if (m?.t === 'drop' && p.hello) { if (this.live(p.id)) this.flagDrop(p.id, true); return; }
     if (m?.t === 'hit' && p.hello) { this.hit(p, m.id, m.w); return; }
+    if (m?.t === 'tower' && p.hello) { this.tower(p, m.x, m.y, m.z); return; }
+    if (m?.t === 'thit' && p.hello) { this.towerHit(p, m.team, m.w); return; }
     if (m?.t === 'hurt' && p.hello) { this.hurt(p, m.d); return; }
     if (m?.t === 'role' && p.hello) { if (Number.isInteger(m.m) && m.m >= 0 && m.m < MODES.length) p.role = m.m; return; }
     if (m?.t !== 'hello' || p.hello) return;
@@ -427,7 +432,7 @@ export class RoomCore {
       f.game = {
         mode, arena, round: 0, def: mode === 'siege' ? 1 : 0, start: at, play: at, rend: at + NET.CTF_MS,
         flags: mode === 'siege' ? [flag(1)] : [flag(1), flag(2)],
-        caps: [0, 0], best: [-1, -1], near: [-1, -1], ot: false, hold: at + NET.HOLD_MS, plates: [0, 0], decay: 0,
+        caps: [0, 0], best: [-1, -1], near: [-1, -1], ot: false, hold: at + NET.HOLD_MS, plates: [0, 0], decay: 0, towers: [null, null],
       };
       if (mode === 'siege') this.newRound(f, 0, at);
     }
@@ -451,7 +456,7 @@ export class RoomCore {
     this.flagHome(g.flags[0], g);
     g.plates = [0, 0];
     // druhé kolo: strany se mění, pevnost obránců prvního kola zmizí
-    if (round === 1) { f.armor.clear(); this.decayArmor(3); }
+    if (round === 1) { f.armor.clear(); this.decayArmor(3); g.towers = [null, null]; }
     for (const x of f.f.values()) x.back = x.team === g.def ? g.start : g.play;
   }
 
@@ -598,6 +603,7 @@ export class RoomCore {
     const { mode, arena, round, def, start, play, rend, flags, caps, best, near, ot } = g;
     return {
       mode, arena, round, def, start, play, rend, caps: [...caps], best: [...best], near: [...near], ot,
+      towers: [g.towers[0] && { ...g.towers[0] }, g.towers[1] && { ...g.towers[1] }],
       flags: flags.map(({ team, s, by, x, y, z, until }) => ({ team, s, by, x, y, z, until })),
     };
   }
@@ -607,7 +613,7 @@ export class RoomCore {
     f.f.set(id, {
       id, team, kills: 0, deaths: 0, hp: hullOf(role), back, pts: 0, caps: 0, role,
       protect: back + NET.PROTECT_MS, htokens: NET.HIT_BURST, hrefill: this.now(), dmg: new Map(),
-      mag: BUILD.MAG, magAt: this.now(), absorbed: 0, armorPts: 0, repaired: 0, broken: 0,
+      mag: BUILD.MAG, magAt: this.now(), absorbed: 0, armorPts: 0, repaired: 0, broken: 0, healAt: this.now(), healed: 0,
     });
   }
 
@@ -659,11 +665,75 @@ export class RoomCore {
     if (bodyPos(tp.body, this.pb) & FLAG_IFRAME) return;
     const a = this.pa, b = this.pb;
     if (Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) > NET.HIT_RANGE) return;
+    if (!this.hitToken(s, now)) return;
+    this.damage(t, w === 1 ? NET.DRILL_DAMAGE : NET.GUN_DAMAGE, s);
+  }
+
+  /** Kadence zásahů: žeton (HIT_BURST, doplňuje se po HIT_REFILL_MS) */
+  private hitToken(s: Fighter, now: number): boolean {
     const add = Math.floor((now - s.hrefill) / NET.HIT_REFILL_MS);
     if (add > 0) { s.htokens = Math.min(NET.HIT_BURST, s.htokens + add); s.hrefill += add * NET.HIT_REFILL_MS; }
-    if (s.htokens < 1) return;
+    if (s.htokens < 1) return false;
     s.htokens--;
-    this.damage(t, w === 1 ? NET.DRILL_DAMAGE : NET.GUN_DAMAGE, s);
+    return true;
+  }
+
+  /**
+   * Radarová věž: stavitel ve hře, mimo prodloužení, jedna na tým, místo
+   * podle pravidel stavby, z dosahu stavěče; stojí TOWER_COST plátů
+   */
+  private tower(p: Player, x: unknown, y: unknown, z: unknown): void {
+    const g = this.fight?.game, now = this.now(), s = this.live(p.id);
+    if (!g || !s || !p.body || g.ot || now >= g.rend || s.role !== ROLE_SUB) return;
+    if (typeof x !== 'number' || typeof y !== 'number' || typeof z !== 'number' || ![x, y, z].every(Number.isFinite)) return;
+    const i = s.team - 1;
+    if (g.towers[i]) return;
+    bodyPos(p.body, this.pa);
+    if (Math.hypot(x - this.pa.x, y - this.pa.y, z - this.pa.z) > BUILD.REACH + 6 || buildRule(g.arena, s.team, x, y, z)) return;
+    s.mag = Math.min(BUILD.MAG, s.mag + (now - s.magAt) / BUILD.REFILL_MS);
+    s.magAt = now;
+    if (s.mag < BUILD.TOWER_COST) return;
+    s.mag -= BUILD.TOWER_COST;
+    g.towers[i] = { x: Math.round(x), y: Math.round(y), z: Math.round(z), hp: BUILD.TOWER_HP, by: p.id };
+    this.sendFight({ k: 'tower', id: p.id, f: s.team });
+  }
+
+  /** Zásah věže soupeře hlášený střelcem (kontrola jako u lodí: dostřel, kadence) */
+  private towerHit(p: Player, team: unknown, w: unknown): void {
+    const g = this.fight?.game, now = this.now(), s = this.live(p.id);
+    if (!g || !s || !p.body || (team !== 1 && team !== 2) || team === s.team) return;
+    const tw = g.towers[team - 1];
+    if (!tw) return;
+    bodyPos(p.body, this.pa);
+    if (Math.hypot(tw.x - this.pa.x, tw.y - this.pa.y, tw.z - this.pa.z) > NET.HIT_RANGE || !this.hitToken(s, now)) return;
+    tw.hp = Math.max(0, tw.hp - (w === 1 ? NET.DRILL_DAMAGE : NET.GUN_DAMAGE));
+    if (tw.hp > 0) { this.sendFight(); return; }
+    g.towers[team - 1] = null;
+    s.pts += PTS.TOWER_KILL;
+    this.sendFight({ k: 'towerDown', id: p.id, f: team });
+  }
+
+  /** Stavitel léčí živé spoluhráče do HEAL_R (HEAL_HP za sekundu, nejvýš do plného trupu) */
+  private heal(p: Player): void {
+    const f = this.fight!, now = this.now(), s = this.live(p.id);
+    if (!s || s.role !== ROLE_SUB || !p.body) return;
+    if (now - s.healAt < 1000) return;
+    const hp = Math.round(BUILD.HEAL_HP * Math.min(now - s.healAt, 2000) / 1000);
+    s.healAt = now;
+    bodyPos(p.body, this.pa);
+    for (const o of f.f.values()) {
+      if (o.id === s.id || o.team !== s.team || o.back || o.hp >= hullOf(o.role)) continue;
+      const b = this.players.get(o.id)?.body;
+      if (!b) continue;
+      bodyPos(b, this.pb);
+      if (dist3(this.pa, this.pb) > BUILD.HEAL_R) continue;
+      const add = Math.min(hp, hullOf(o.role) - o.hp);
+      o.hp += add;
+      s.pts += PTS.HEAL * (Math.floor((s.healed + add) / 10) - Math.floor(s.healed / 10));
+      s.healed += add;
+      const m = JSON.stringify({ t: 'hp', id: o.id, hp: o.hp, by: 0 } satisfies ServerMsg);
+      for (const q of this.players.values()) if (q.hello) this.io.send(q.id, m);
+    }
   }
 
   /** Vlastní poškození (náraz do terénu, bot); ne během ochrany po spawnu */

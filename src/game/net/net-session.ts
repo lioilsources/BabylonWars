@@ -231,6 +231,12 @@ export class NetSession {
     for (const [peerId, sid] of this.shipOf) if (sid === shipId) { this.client.hit(peerId, drill); return; }
   }
 
+  /** Radarová věž mého týmu (stavitel; rozhodne místnost) */
+  tower(x: number, y: number, z: number): void { if (this.fight?.game) this.client?.tower(x, y, z); }
+
+  /** Můj zásah věže týmu `team` */
+  towerHit(team: 1 | 2, drill: boolean): void { if (this.fight?.game) this.client?.towerHit(team, drill); }
+
   /** Vlastní poškození (náraz) v Přestřelce */
   hurt(d: number): void { if (this.fight) this.client?.hurt(d); }
 
@@ -427,7 +433,7 @@ export class NetSession {
     st.att.x = s.att.x; st.att.y = s.att.y; st.att.z = s.att.z; st.att.w = s.att.w;
     st.mode = Math.max(0, MODES.indexOf(s.mode));
     st.flags = (me.dead ? FLAG_DEAD : 0) | (s.boostTime > 0 ? FLAG_BOOST : 0) | (s.iframes > 0 ? FLAG_IFRAME : 0)
-      | (me.firing && me.weapons.weapon !== 'build' ? (me.weapons.weapon === 'drill' ? FLAG_DRILL : FLAG_FIRE) : 0);
+      | (me.firing && me.weapons.weapon !== 'build' && me.weapons.weapon !== 'tower' ? (me.weapons.weapon === 'drill' ? FLAG_DRILL : FLAG_FIRE) : 0);
     st.hp = s.hp;
     c.update(st, manager ? this.host.mobs() : null);
 

@@ -236,8 +236,24 @@ Plán: [`Prompts/01-PLAN-multiplayer.md`](../Prompts/01-PLAN-multiplayer.md). Ta
   drží vlastní mapu pancíře zápasu, ze které body počítá.
 - **Protokol** 9 (nové druhy operací).
 
-Zbývá (část 2): radar na dohled a radarová věž, léčení spoluhráčů ponorkou,
-body za první průraz, náhled plátu před stavbou, akceptace deseti zápasy.
+## Radar, věž a léčení (M6, část 2)
+
+- **Radar na dohled:** v zápase o vlajku je soupeř na radaru a mapě, jen když
+  je do 250 m od živé lodi mého týmu nebo do 300 m od naší radarové věže
+  (`inSight` v `src/sim/build.ts`). Počítá to klient, místnost pozice dál
+  posílá všem (jako ostatní meze, viz podvádění v plánu §10).
+- **Radarová věž:** třetí nástroj stavitele. Jedna na tým, stojí 4 pláty,
+  platí pro ni pravidla stavby, v prodloužení se nestaví. Trup 60, zásahy
+  hlásí střelec (`thit`, kontrola dostřelu a kadence jako u lodí), za zničení
+  20 bodů. Druhé kolo Obléhání věže smaže. Věž nemá kolizi.
+- **Léčení:** stavitel každou sekundu léčí živé spoluhráče do 15 m o 5 bodů
+  trupu, nejvýš do plného trupu role; 1 bod za každých 10 bodů trupu.
+- **Náhled stavby:** průhledný kvádr plátu nebo věže tam, kam stavěč míří,
+  zelený, když stavět smí, červený, když ne.
+- **Protokol** 10 (`tower`, `thit`, věže v `FlagGame`).
+
+Zbývá: body za první průraz do komnaty s vlajkou (aréna zatím komnatu nemá)
+a akceptace deseti zkušebními zápasy Obléhání.
 
 ## První nasazení (ruční kroky v účtu)
 

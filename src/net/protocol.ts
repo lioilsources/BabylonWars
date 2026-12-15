@@ -8,7 +8,7 @@ import { WEAPON } from '../sim/weapons';
 import type { Arena } from '../sim/arena';
 
 /** Zvyš při každé nekompatibilní změně zpráv; starší klient dostane chybu `proto` */
-export const PROTO = 9;
+export const PROTO = 10;
 
 export const NET = {
   SEND_MS: 100,          // klient posílá stav 10× za sekundu
@@ -95,6 +95,8 @@ export const PTS = {
   ARMOR_CAP: 150,    // …nejvýš tolik za zápas
   REPAIR: 2,         // oprava: za každých 9 obnovených úrovní pancíře (1 plát)
   PLATE_KILL: 4,     // zničený plát soupeře (za každých 9 rozbitých buněk)
+  HEAL: 1,           // léčení: za každých 10 bodů trupu spoluhráče
+  TOWER_KILL: 20,    // zničená radarová věž soupeře
 } as const;
 
 /** Kód místnosti: 5 znaků bez zaměnitelných (0/O, 1/I/L) */
@@ -142,7 +144,10 @@ export type ClientMsg =
   /** Obléhání / CTF: založ zápas; nosič vlajku odhodí (přihrávka) */
   | { t: 'siege' }
   | { t: 'ctf' }
-  | { t: 'drop' };
+  | { t: 'drop' }
+  /** stavitel staví radarovou věž svého týmu (pata věže); zásah věže týmu `team` (w jako u hit) */
+  | { t: 'tower'; x: number; y: number; z: number }
+  | { t: 'thit'; team: number; w: number };
 
 /** Hráč v zápase: tým, skóre, body, role (index do MODES) a kdy se vrátí do hry (0 = žije) */
 export interface FighterInfo { id: number; team: 1 | 2; kills: number; deaths: number; hp: number; back: number; pts: number; caps: number; role: number }
@@ -170,10 +175,15 @@ export type FlagMode = 'siege' | 'ctf';
 export interface FlagGame {
   mode: FlagMode; arena: Arena; round: 0 | 1; def: 0 | 1 | 2; start: number; play: number; rend: number;
   flags: FlagInfo[]; caps: [number, number]; best: [number, number]; near: [number, number]; ot: boolean;
+  /** radarová věž týmu 1 a 2 (M6), null = žádná */
+  towers: [TowerInfo | null, TowerInfo | null];
 }
 
-/** Událost vlajky pro hlášky (id = hráč, f = tým, jehož vlajka to je; ot = začalo prodloužení) */
-export type FlagEvent = { k: 'take' | 'drop' | 'pass' | 'return' | 'cap' | 'round' | 'ot'; id: number; f?: 1 | 2 };
+/** Radarová věž: pata (x,y,z), trup a kdo ji postavil */
+export interface TowerInfo { x: number; y: number; z: number; hp: number; by: number }
+
+/** Událost vlajky pro hlášky (id = hráč, f = tým, jehož vlajka nebo věž to je; ot = začalo prodloužení) */
+export type FlagEvent = { k: 'take' | 'drop' | 'pass' | 'return' | 'cap' | 'round' | 'ot' | 'tower' | 'towerDown'; id: number; f?: 1 | 2 };
 
 /** Nejlepší hráč každé role (index do MODES: stavitel, běžec, ženista podle lodi); 0 = nikdo */
 export type BestRoles = [number, number, number];

@@ -20,6 +20,18 @@ export const BUILD = {
   REPAIR_R: 2,         // m kolem zásahu stavěče
   DEGRADE_R: 1.5,      // vrták sníží úroveň pancíře do 1,5 m
   DECAY_MS: 20_000,    // v prodloužení pancíř každých 20 s zeslábne o úroveň
+  // radar na dohled: soupeř je na radaru a mapě, jen když je do SIGHT_R od někoho z týmu…
+  SIGHT_R: 250,
+  // …nebo do TOWER_R od radarové věže týmu (stavitel, jedna na tým)
+  TOWER_R: 300,
+  TOWER_HP: 60,
+  TOWER_COST: 4,       // plátů ze zásobníku
+  TOWER_HEIGHT: 8,     // m stožár; zásah = koule kolem středu
+  TOWER_HIT_R: 3,
+  TOWER_COOLDOWN: 1,   // s mezi pokusy o stavbu věže
+  // ponorka léčí spoluhráče do HEAL_R, HEAL_HP bodů trupu za sekundu
+  HEAL_R: 15,
+  HEAL_HP: 5,
 } as const;
 
 export type BuildAim =
@@ -46,6 +58,18 @@ export function aimBuild(nodeAt: (x: number, y: number, z: number) => number,
   const ax = Math.abs(dx), ay = Math.abs(dy), az = Math.abs(dz);
   const axis = ax >= ay && ax >= az ? 0 : ay >= az ? 1 : 2;
   return { kind: 'plate', x: hit.x + hit.nx, y: hit.y + hit.ny, z: hit.z + hit.nz, axis };
+}
+
+type P3 = { x: number; y: number; z: number };
+
+/**
+ * Radar na dohled: bod p je vidět, když je do SIGHT_R od někoho z týmu
+ * (mates = pozice živých lodí týmu), nebo do TOWER_R od radarové věže týmu
+ */
+export function inSight(p: P3, mates: Iterable<P3>, tower: P3 | null): boolean {
+  if (tower && Math.hypot(p.x - tower.x, p.y - tower.y, p.z - tower.z) <= BUILD.TOWER_R) return true;
+  for (const q of mates) if (Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z) <= BUILD.SIGHT_R) return true;
+  return false;
 }
 
 export type BuildDeny = 'far' | 'flag' | 'spawn';

@@ -17,7 +17,7 @@ import { Creatures, SPECIES, SPECIES_NAMES, type Species } from '../sim/creature
 import { cameraAttitude, headingAngle, type ShipMode } from '../sim/flight';
 import { tangent, formatTime } from '../sim/race';
 import { WEAPON, type WeaponKind } from '../sim/weapons';
-import { aimBuild, BUILD, buildRule } from '../sim/build';
+import { aimBuild, BUILD, buildRule, inSight, type BuildAim } from '../sim/build';
 import { isArmor } from '../voxel/armor';
 import { CLASSES } from '../sim/classes';
 import { arenaSpawn } from '../sim/arena';
@@ -40,6 +40,7 @@ import { findShot, startCapture } from './capture/capture';
 import { CreaturesView } from './entities/creatures-view';
 import { createFighter } from './entities/fighter';
 import { ShipsView, TEAM_COLOR } from './entities/ships-view';
+import { FortifyView } from './entities/fortify-view';
 import { NetSession } from './net/net-session';
 import { Debris } from './fx/debris';
 import { Effects } from './fx/effects';
@@ -63,7 +64,7 @@ import { isNativeApp, registerServiceWorker } from './pwa';
 import { InvitePanel } from './hud/invite';
 import { FightHud } from './hud/fight';
 import { identity, lobbyInfo, quickCode } from './net/lobby';
-import { NET, PROTO } from '../net/protocol';
+import { NET, PROTO, type FlagGame } from '../net/protocol';
 import type { LobbyInfo } from '../net/lobby-core';
 import { ChatBridge } from './twitch';
 import './hud/hud.css';
@@ -198,6 +199,7 @@ async function boot(): Promise<void> {
   if (isTouch) hudRoot.classList.add('touch');
   const hud = new Hud(hudRoot, seed);
   const shipsView = new ShipsView(fighter, hudRoot, match);
+  const fortify = new FortifyView(scene, (team) => TEAM_COLOR[team]);
   const map = new WorldMap(hudRoot, seed);
   const input = new InputManager();
   const gamepad = new GamepadInput(settings);
@@ -230,12 +232,12 @@ async function boot(): Promise<void> {
   const toggleMode = (): void => setMode(MODES[(MODES.indexOf(settings.mode) + 1) % MODES.length]);
   const cycleWeapon = (): void => {
     const w = sim.weapons.cycle();
-    hud.flash(t(`weapon.${w}`), w === 'drill' ? '#ff9a3c' : w === 'build' ? '#9fd8ff' : '#ffffff');
+    hud.flash(t(`weapon.${w}`), w === 'drill' ? '#ff9a3c' : w === 'build' || w === 'tower' ? '#9fd8ff' : '#ffffff');
   };
   // nástroje podle role (M6): v zápase o vlajku stavitel staví, ženista vrtá,
   // běžec má jen kanón; mimo zápas vrták všichni a ponorka bez sítě i stavěč
   const TOOLS: Record<string, readonly WeaponKind[]> = {
-    sub: ['gun', 'build'], space: ['gun', 'drill'], fighter: ['gun'], free: ['gun', 'drill'], solo: ['gun', 'drill', 'build'],
+    sub: ['gun', 'build', 'tower'], space: ['gun', 'drill'], fighter: ['gun'], free: ['gun', 'drill'], solo: ['gun', 'drill', 'build'],
   };
   const toolsFor = (): readonly WeaponKind[] =>
     net.fight?.game ? TOOLS[sim.ship.mode] : !net.client && sim.ship.mode === 'sub' ? TOOLS.solo : TOOLS.free;
@@ -444,7 +446,7 @@ async function boot(): Promise<void> {
       const mine = net.fight?.game?.mode === 'ctf' && flag !== 0 && flag === net.fighter?.team;
       const text = k === 'take' ? t(mine ? 'ctf.ownTake' : 'siege.take', name) : k === 'drop' ? t('siege.drop', name) : k === 'pass' ? t('siege.pass', name)
         : k === 'return' ? (name ? t('siege.returnBy', name) : t('siege.return')) : k === 'cap' ? t('siege.cap', name)
-          : k === 'ot' ? t('ctf.otStart') : t('siege.round2');
+          : k === 'ot' ? t('ctf.otStart') : k === 'tower' ? t('tower.up', name) : k === 'towerDown' ? t('tower.down', name) : t('siege.round2');
       fightHud.note(text, team);
       hud.flash(me && k === 'take' ? t('siege.carry') : text, me ? '#FFD75E' : TEAM_COLOR[team]);
       audio.play(k === 'cap' || k === 'take' ? 'dw_impact_crystal' : 'dw_impact_crash', 0.5);
@@ -751,14 +753,31 @@ async function boot(): Promise<void> {
     denyAt = now;
     hud.flash(t(`build.${k}` as I18nKey), '#ff8a7a');
   };
-  const build = (x: number, y: number, z: number, dx: number, dy: number, dz: number): void => {
+  /** Proč stavět nejde (klíč hlášky), nebo null; aim = kam stavěč míří */
+  const buildCheck = (aim: BuildAim | null, x: number, y: number, z: number, tower: boolean): string | null => {
     const g = net.fight?.game, me = net.fighter, w = sim.weapons;
-    if (g?.ot) { deny('ot'); return; }
+    if (g?.ot) return 'ot';
+    if (!aim || (aim.kind === 'plate' && Math.hypot(aim.x - x, aim.y - y, aim.z - z) < 3)) return 'none';
+    if (tower) {
+      if (aim.kind !== 'plate' || !g || !me) return 'none';
+      if (g.towers[me.team - 1]) return 'towerUp';
+      if (w.plates < BUILD.TOWER_COST) return 'empty';
+    } else if (w.plates < (aim.kind === 'plate' ? 1 : BUILD.REPAIR_COST)) return 'empty';
+    return aim.kind === 'plate' && g && me ? buildRule(g.arena, me.team, aim.x, aim.y, aim.z) : null;
+  };
+  const build = (x: number, y: number, z: number, dx: number, dy: number, dz: number, tower: boolean): void => {
+    const w = sim.weapons;
     const aim = aimBuild(world.exact.nodeAt, x, y, z, dx, dy, dz);
-    if (!aim || (aim.kind === 'plate' && Math.hypot(aim.x - x, aim.y - y, aim.z - z) < 3)) { deny('none'); return; }
+    const no = buildCheck(aim, x, y, z, tower);
+    if (no) { deny(no); return; }
+    if (tower) {
+      // pata věže v buňce nad terénem; místnost ji potvrdí událostí 'tower'
+      net.tower(aim!.x, aim!.y, aim!.z);
+      w.plates -= BUILD.TOWER_COST;
+      return;
+    }
+    if (!aim) return;
     const cost = aim.kind === 'plate' ? 1 : BUILD.REPAIR_COST;
-    if (w.plates < cost) { deny('empty'); return; }
-    if (aim.kind === 'plate' && g && me) { const r = buildRule(g.arena, me.team, aim.x, aim.y, aim.z); if (r) { deny(r); return; } }
     const op = aim.kind === 'plate' ? plateOp(aim.x, aim.y, aim.z, aim.axis) : repairOp(aim.x, aim.y, aim.z, BUILD.REPAIR_R);
     // oprava bez poškozeného pancíře nic nestojí
     if (aim.kind === 'repair' && !applyOp(world.exact, op).batch.length) return;
@@ -796,6 +815,13 @@ async function boot(): Promise<void> {
   };
 
   const blips: Blip[] = [];
+  /** Radar na dohled (M6): bod je do SIGHT_R od živé lodi mého týmu, nebo do TOWER_R od naší věže */
+  const mates: Vec3[] = [];
+  const seen = (p: { x: number; y: number; z: number }, g: FlagGame, team: number): boolean => {
+    mates.length = 0;
+    for (const sh of match.ships.values()) if (sh.team === team && !sh.sim.dead) mates.push(sh.sim.ship.pos);
+    return inSight(p, mates, g.towers[team - 1]);
+  };
   const collectBlips = (): Blip[] => {
     blips.length = 0;
     for (const c of creatures.list) {
@@ -805,8 +831,14 @@ async function boot(): Promise<void> {
     if (sim.race) blips.push({ x: sim.race.rabbit.pos.x, z: sim.race.rabbit.pos.z, color: '#ffd75e', size: 9 });
     for (const m of marks.values()) blips.push({ x: m.x, z: m.z, color: '#5ee0ff', size: 8 });
     for (const fl of net.fight?.game?.flags ?? []) if (net.flagPos(fl, flagAt)) blips.push({ x: flagAt.x, z: flagAt.z, color: TEAM_COLOR[fl.team], size: 12 });
+    const g = net.fight?.game, mine = match.localShip.team;
+    // věže: vlastní vždy, cizí jen na dohled
+    for (const [i, tw] of (g?.towers ?? []).entries()) if (tw && (i + 1 === mine || seen(tw, g!, mine))) blips.push({ x: tw.x, z: tw.z, color: TEAM_COLOR[(i + 1) as 1 | 2], size: 11 });
     for (const sh of match.ships.values()) {
-      if (sh.id !== match.localId && !sh.sim.dead) blips.push({ x: sh.sim.ship.pos.x, z: sh.sim.ship.pos.z, color: TEAM_COLOR[sh.team], size: 8 });
+      if (sh.id === match.localId || sh.sim.dead) continue;
+      // zápas o vlajku: soupeř jen na dohled týmu nebo radarové věže
+      if (g && sh.team !== mine && !seen(sh.sim.ship.pos, g, mine)) continue;
+      blips.push({ x: sh.sim.ship.pos.x, z: sh.sim.ship.pos.z, color: TEAM_COLOR[sh.team], size: 8 });
     }
     return blips;
   };
@@ -815,7 +847,7 @@ async function boot(): Promise<void> {
   const noseEl = document.getElementById('nose')!;
   const frame = emptyInput();
   let acc = 0;
-  const rPos = vec3(), rAtt = quat(), camAtt = quat(), tmp = vec3();
+  const rPos = vec3(), rAtt = quat(), camAtt = quat(), tmp = vec3(), ghostDir = vec3();
   const wv = new Vector3();
   let statT = 0, frames = 0, worstMs = 0, fxT = 0, ringT = 0, hitT = 0;
   const shipRespawned = new Set<number>();
@@ -873,7 +905,7 @@ async function boot(): Promise<void> {
       else if (e.type === 'explode') { explodeVoxels(e.x, e.y, e.z, e.r); audio.play('dw_impact_crash', 1); }
       else if (e.type === 'shot') { audio.play('dw_shot', 0.5, 0.05); effects.muzzle(e.x, e.y, e.z); }
       else if (e.type === 'impact') boreTunnel(e.x, e.y, e.z, e.dx, e.dy, e.dz, e.r, e.len);
-      else if (e.type === 'build') build(e.x, e.y, e.z, e.dx, e.dy, e.dz);
+      else if (e.type === 'build') build(e.x, e.y, e.z, e.dx, e.dy, e.dz, e.tower);
       else if (e.type === 'carve') dig(alongOp(e.pts, e.r));
       else if (e.type === 'race_end') {
         if (e.ok) net.raceResult(e.time, e.cp, e.cpTotal);
@@ -960,6 +992,29 @@ async function boot(): Promise<void> {
     if (drill) aimEl.style.setProperty('--charge', sim.weapons.drill.toFixed(2));
     project(s.aim, aimEl);
     project(tmp, noseEl);
+    {
+      // opevnění: věže, náhled stavby, zásahy cizí věže vlastními střelami
+      const g = net.fight?.game, w = sim.weapons;
+      fortify.setTowers(g?.towers ?? null);
+      fortify.update(dt);
+      const building = (w.weapon === 'build' || w.weapon === 'tower') && !sim.dead;
+      if (building) {
+        const n = qaxis(ghostDir, s.att, 2);
+        const aim = aimBuild(world.exact.nodeAt, s.pos.x, s.pos.y, s.pos.z, n.x, n.y, n.z);
+        fortify.ghost(aim, w.weapon === 'tower', !buildCheck(aim, s.pos.x, s.pos.y, s.pos.z, w.weapon === 'tower'));
+      } else fortify.ghost(null, false, false);
+      const enemy = g ? g.towers[2 - match.localShip.team] : null;
+      if (enemy) {
+        const cy = enemy.y - 0.5 + BUILD.TOWER_HEIGHT / 2;
+        for (const b of w.bullets) {
+          if (!b.alive || Math.hypot(b.x - enemy.x, (b.y - cy) / 2, b.z - enemy.z) > BUILD.TOWER_HIT_R) continue;
+          b.alive = false;
+          effects.fireBurst(b.x, b.y, b.z);
+          net.towerHit((3 - match.localShip.team) as 1 | 2, b.drill);
+          hitT = 0.12;
+        }
+      }
+    }
     const bl = collectBlips();
     hud.update(sim, settings, bl, gamepad.active || capPad);
     if (!gpEl.classList.contains('hidden')) gpEl.textContent = `${gamepad.debug()}\n${gyro.debug(gamepad.held(PAD_GYRO_HOLD))}`;
