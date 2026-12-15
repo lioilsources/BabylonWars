@@ -8,7 +8,7 @@ import { WEAPON } from '../sim/weapons';
 import type { Arena } from '../sim/arena';
 
 /** Zvyš při každé nekompatibilní změně zpráv; starší klient dostane chybu `proto` */
-export const PROTO = 13;
+export const PROTO = 14;
 
 export const NET = {
   SEND_MS: 100,          // klient posílá stav 10× za sekundu
@@ -155,7 +155,9 @@ export type ClientMsg =
   | { t: 'rematch' }
   /** stavitel staví radarovou věž svého týmu (pata věže); zásah věže týmu `team` (w jako u hit) */
   | { t: 'tower'; x: number; y: number; z: number }
-  | { t: 'thit'; team: number; w: number };
+  | { t: 'thit'; team: number; w: number }
+  /** zveřejni místnost v seznamu her lobby (!join na Twitchi: diváci ji najdou přes „Hrát spolu“) */
+  | { t: 'open' };
 
 /** Hráč v zápase: tým, skóre, body, role (index do MODES) a kdy se vrátí do hry (0 = žije) */
 export interface FighterInfo { id: number; team: 1 | 2; kills: number; deaths: number; hp: number; back: number; pts: number; caps: number; role: number }

@@ -79,6 +79,8 @@ export class RoomClient {
   private delayAt = 0;
   /** přišli jsme přes „Hrát spolu“ (první hráč zveřejní místnost v lobby) */
   pub = false;
+  /** místnost zveřejněná přes !join (openRoom) */
+  private toViewers = false;
   /** identita z POST /hello (výsledky v D1); null = hraje bez zápisu */
   ident: { pid: string; tok: string } | null = null;
   /**
@@ -136,6 +138,7 @@ export class RoomClient {
     switch (m.t) {
       case 'welcome':
         this.id = m.id;
+        if (this.toViewers) this.out({ t: 'open' });
         this.events.push({ type: 'welcome', id: m.id, seed: m.seed });
         this.editsTotal = m.edits;
         if (m.epoch !== this.epoch) {
@@ -246,6 +249,8 @@ export class RoomClient {
   ctf(bots = false): void { if (this.joined) this.out({ t: 'ctf', bots }); }
   /** po konci zápasu: hlas pro odvetu */
   rematch(): void { if (this.joined) this.out({ t: 'rematch' }); }
+  /** zveřejni místnost v lobby (po novém připojení znovu, hned po welcome) */
+  openRoom(): void { this.pub = true; this.toViewers = true; if (this.joined) this.out({ t: 'open' }); }
   /** radarová věž (pata) a zásah cizí věže */
   tower(x: number, y: number, z: number): void { if (this.joined) this.out({ t: 'tower', x, y, z }); }
   towerHit(team: number, drill: boolean): void { if (this.joined) this.out({ t: 'thit', team, w: drill ? 1 : 0 }); }
@@ -287,7 +292,7 @@ export class RoomClient {
   /** Stav spojení předaný novému klientovi po výpadku (log, nepotvrzené úpravy) */
   adopt(prev: RoomClient): void {
     this.epoch = prev.epoch; this.seq = prev.seq; this.editsTotal = prev.editsTotal;
-    this.nextCid = prev.nextCid; this.unacked = prev.unacked; this.pub = prev.pub;
+    this.nextCid = prev.nextCid; this.unacked = prev.unacked; this.pub = prev.pub; this.toViewers = prev.toViewers;
     this.incoming.push(...prev.incoming);
   }
 

@@ -137,11 +137,12 @@ export class Room extends DurableObject<Env> {
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
     const a = ws.deserializeAttachment() as PlayerAttachment | null;
     if (!a) return;
-    const wasHello = a.hello;
+    const wasHello = a.hello, wasPub = this.core.pub;
     this.core.message(a.id, message);
-    // jméno a přihlášení musí přežít hibernaci
+    // jméno, přihlášení a zveřejnění (!join) musí přežít hibernaci
     const now = this.core.attachment(a.id);
-    if (now && now.hello !== wasHello) ws.serializeAttachment(now);
+    if (now && (now.hello !== wasHello || now.pub !== a.pub)) ws.serializeAttachment(now);
+    if (this.core.pub !== wasPub) this.reported = -1; // zveřejnění hned do lobby
     this.ticker();
     // změna počtu hráčů (příchod, vyřazení nečinného) → lobby
     await this.report();

@@ -444,6 +444,7 @@ export class RoomCore {
     if (m?.t === 'tower' && p.hello) { this.tower(p, m.x, m.y, m.z); return; }
     if (m?.t === 'thit' && p.hello) { this.towerHit(p, m.team, m.w); return; }
     if (m?.t === 'hurt' && p.hello) { this.hurt(p, m.d); return; }
+    if (m?.t === 'open' && p.hello) { this.pub = true; return; }
     if (m?.t === 'role' && p.hello) { if (Number.isInteger(m.m) && m.m >= 0 && m.m < MODES.length) p.role = m.m; return; }
     if (m?.t !== 'hello' || p.hello) return;
     if (m.proto !== PROTO) { this.reject(p.id, 'proto'); return; }

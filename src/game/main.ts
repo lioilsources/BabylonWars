@@ -68,6 +68,8 @@ import { NET, PROTO, type FlagGame } from '../net/protocol';
 import type { LobbyInfo } from '../net/lobby-core';
 import { ChatBridge } from './twitch';
 import { DailyRun, dailyFromUrl, dailyUrl } from './daily';
+import { LeadersPanel } from './hud/leaders';
+import { JoinBanner } from './hud/join-banner';
 import './hud/hud.css';
 
 const BASE = import.meta.env.BASE_URL;
@@ -325,6 +327,7 @@ async function boot(): Promise<void> {
     },
     stopRace: () => { daily.running = false; return sim.stopRace(); },
     daily: () => startDaily(),
+    leaders: () => openLeaders(),
     species: SPECIES_NAMES,
     addBots: (n, ally) => {
       const near = nearestIsland(sim.ship.pos.x, sim.ship.pos.z, seed)?.isl ?? home;
@@ -587,8 +590,24 @@ async function boot(): Promise<void> {
   });
   document.getElementById('b-invite')!.classList.toggle('hidden', !net.configured);
 
+  // Žebříčky (M7 část 3): z úvodní obrazovky, menu a /top
+  const leaders = new LeadersPanel(hudRoot, ROOMS_URL);
+  const openLeaders = withUnlock(() => {
+    if (net.configured) leaders.open(); else konsole.say(t('top.down'));
+  });
+  document.getElementById('b-leaders')!.classList.toggle('hidden', !net.configured);
+  // Twitch !join (chatbridge effect „join“): místnost pro diváky a kód s QR na obrazovce
+  const joinBanner = new JoinBanner(hudRoot);
+  chat.onJoin(() => {
+    const code = net.openToViewers();
+    if (!code) { konsole.say(t('join.none')); return; }
+    setRoomParam(code);
+    joinBanner.show(code, roomLink(code));
+    konsole.say(t('join.say', code));
+  });
+
   document.addEventListener('pointerlockchange', () => {
-    if (!document.pointerLockElement && !ownUnlock && document.hasFocus() && !konsole.isOpen && !invite.isOpen) panel.open();
+    if (!document.pointerLockElement && !ownUnlock && document.hasFocus() && !konsole.isOpen && !invite.isOpen && !leaders.isOpen) panel.open();
   });
 
   // Úvodní obrazovka: zmizí prvním gestem (zároveň odemkne zvuk). S místnostmi
@@ -602,7 +621,7 @@ async function boot(): Promise<void> {
   };
   startText();
   let lobbyTimer = 0;
-  const onGesture = (e: Event): void => { if (!lobbyEl.contains(e.target as Node)) hideStart(); };
+  const onGesture = (e: Event): void => { if (!lobbyEl.contains(e.target as Node) && !leaders.el.contains(e.target as Node)) hideStart(); };
   const hideStart = (): void => {
     start.classList.add('hidden');
     if (settings.gyroAim && !gyro.granted) enableGyro(false);
@@ -646,6 +665,7 @@ async function boot(): Promise<void> {
     void pollLobby();
   }
   document.getElementById('b-solo')!.addEventListener('click', hideStart);
+  document.getElementById('b-leaders-lobby')!.addEventListener('click', () => leaders.open());
   document.getElementById('b-daily')!.addEventListener('click', () => { hideStart(); if (!daily.running) startDaily(); });
   together.addEventListener('click', () => {
     together.disabled = true;
@@ -658,7 +678,7 @@ async function boot(): Promise<void> {
   });
 
   const onKey = (code: string): void => {
-    if (panel.isOpen || invite.isOpen) return;
+    if (panel.isOpen || invite.isOpen || leaders.isOpen) return;
     const digit = /^Digit([1-9])$/.exec(code);
     if (digit && !saysEl.classList.contains('hidden') && Number(digit[1]) <= NET.SAYS) {
       net.say(Number(digit[1]) - 1);
@@ -749,7 +769,7 @@ async function boot(): Promise<void> {
   const touch = isTouch ? new TouchInput(hudRoot, input, () => cycleWeapon()) : null;
   if (touch) input.devices.push(touch);
   for (const [id, fn] of [['b-console', openConsole], ['b-mode', toggleMode], ['b-weapon', cycleWeapon], ['b-map', () => map.toggle()],
-    ['b-settings', openPanel], ['b-respawn', respawnHome], ['b-invite', openInvite], ['b-says', toggleSays], ['b-fight', fightButton],
+    ['b-settings', openPanel], ['b-respawn', respawnHome], ['b-invite', openInvite], ['b-leaders', openLeaders], ['b-says', toggleSays], ['b-fight', fightButton],
     ['b-siege', () => { if (net.fight) fightHud.toggleBoard(); else startMatch('siege'); }],
     ['b-ctf', () => { if (net.fight) fightHud.toggleBoard(); else startMatch('ctf'); }], ['b-drop', () => net.dropFlag()],
     ['b-defense', () => { if (net.fight) fightHud.toggleBoard(); else startMatch('defense'); }]] as const) {
