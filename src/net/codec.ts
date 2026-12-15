@@ -15,6 +15,7 @@
 //   za blokem úprav ve stavu správce: [u8 n] + n × tvor (MOB bajtů)
 //   tvor = [u16 id][u8 druh][f32×3 pozice][i16×3 yaw, pitch, roll (rad·10⁴)]
 //   místnost → ostatní: [u8 MSG_MOBS][f64 čas stavu správce][u8 n] + n × tvor
+//   Obrana ostrova: monstra počítá místnost a posílá stejnou zprávu (čas místnosti)
 import { CLASSES } from '../sim/classes';
 import type { MobSample } from '../sim/creatures';
 import type { Quat, Vec3 } from '../sim/math';
@@ -162,6 +163,18 @@ export function encodeMobs(t: number, block: Uint8Array): ArrayBuffer {
   new DataView(buf).setUint8(0, MSG_MOBS);
   new DataView(buf).setFloat64(1, t, true);
   new Uint8Array(buf).set(block, 9);
+  return buf;
+}
+
+/** Monstra místnosti (Obrana ostrova): stejná zpráva jako tvory správce, nejvýš 255 */
+export function encodeMobList(t: number, mobs: readonly MobSample[]): ArrayBuffer {
+  const m = mobs.slice(0, 255);
+  const buf = new ArrayBuffer(MOBS_HEAD + m.length * MOB);
+  const dv = new DataView(buf);
+  dv.setUint8(0, MSG_MOBS);
+  dv.setFloat64(1, t, true);
+  dv.setUint8(9, m.length);
+  writeMobs(dv, MOBS_HEAD, m);
   return buf;
 }
 

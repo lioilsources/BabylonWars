@@ -78,6 +78,11 @@ export class RoomClient {
   pub = false;
   /** identita z POST /hello (výsledky v D1); null = hraje bez zápisu */
   ident: { pid: string; tok: string } | null = null;
+  /**
+   * Obrana ostrova: místnost počítá monstra (posílá je i správci) a potřebuje
+   * stav lodi i od hráče, který je v místnosti sám (útok monster, kontrola zásahů)
+   */
+  roomMobs = false;
 
   constructor(private tr: Transport, private name: string, private now: () => number, private seed = 0) {}
 
@@ -102,7 +107,7 @@ export class RoomClient {
       if (type === MSG_EDITS) { this.edits(data); return; }
       if (type === MSG_MOBS) {
         const m = decodeMobs(data);
-        if (m && !this.manager) this.mobs.push(m.t, m.mobs);
+        if (m && (!this.manager || this.roomMobs)) this.mobs.push(m.t, m.mobs);
         return;
       }
       const snap = decodeSnap(data);
@@ -169,8 +174,8 @@ export class RoomClient {
       this.lastSend = now - this.lastSend > 2 * NET.SEND_MS ? now : this.lastSend + NET.SEND_MS;
       const tick = this.ticks++;
       if (this.moved(state)) this.movedAt = now;
-      if (this.peers.size > 0) {
-        const withMobs = mobs?.length && this.manager && tick % NET.MOBS_EVERY === 0 ? mobs : null;
+      if (this.peers.size > 0 || this.roomMobs) {
+        const withMobs = mobs?.length && this.manager && !this.roomMobs && tick % NET.MOBS_EVERY === 0 ? mobs : null;
         // stojící loď bez monster a úprav: stav jen jako udržovací zpráva
         if (this.movedAt === now || withMobs || this.outbox.length || now - this.lastState >= NET.KEEPALIVE_MS) {
           this.lastState = now;
@@ -242,6 +247,9 @@ export class RoomClient {
   /** nosič vlajku odhodí (přihrávka) */
   drop(): void { if (this.joined) this.out({ t: 'drop' }); }
   hit(id: number, drill: boolean): void { if (this.joined) this.out({ t: 'hit', id, w: drill ? 1 : 0 }); }
+  /** Obrana ostrova: založ zápas; zásah monstra (místnost ho ověří) */
+  defense(bots = false): void { if (this.joined) this.out({ t: 'defense', bots }); }
+  mobHit(id: number, drill: boolean): void { if (this.joined) this.out({ t: 'mhit', id, w: drill ? 1 : 0 }); }
   hurt(d: number): void { if (this.joined) this.out({ t: 'hurt', d: Math.round(d) }); }
   /** vrací false, když nejde poslat (nepřipojeno) — pošle se znovu */
   role(m: number): boolean { if (!this.joined) return false; this.out({ t: 'role', m }); return true; }

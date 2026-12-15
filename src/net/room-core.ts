@@ -14,18 +14,22 @@
 // Boti (M7): doplní týmy zápasu (room-bots.ts); jsou v `players` jako hráči bez
 // spojení (id od BOTS.ID0), krok dělá tick() (Worker po BOTS.TICK_MS). Odveta:
 // po konci zápasu hlasy hráčů, většina → stejný mód a týmy.
+// Obrana ostrova (M7, část 2): všichni v týmu 1 brání jádro proti vlnám monster
+// (room-mobs.ts); monstra počítá místnost v tick() a posílá je jako MSG_MOBS,
+// zásahy monster ověří stejně jako zásahy lodí (mobHit).
 import {
-  bodyPos, decodeClient, decodeState, encodeEdits, encodeState, FLAG_DEAD, FLAG_DRILL, FLAG_FIRE, FLAG_IFRAME, encodeMobs, hullOf, MODES, encodeSnap, logEntry, MSG_EDIT, MSG_STATE, newNetState, stateBody,
+  bodyPos, decodeClient, decodeState, encodeEdits, encodeMobList, encodeState, FLAG_DEAD, FLAG_DRILL, FLAG_FIRE, FLAG_IFRAME, encodeMobs, hullOf, MODES, encodeSnap, logEntry, MSG_EDIT, MSG_STATE, newNetState, stateBody,
   type InEdit, type SnapEntry,
 } from './codec';
 import {
-  cleanName, NET, PROTO, PTS, type BestRoles, type TowerInfo, type ClientMsg, type FightInfo, type FighterInfo, type FlagEvent, type FlagGame, type FlagInfo, type FlagMode, type ServerMsg,
+  cleanName, NET, PROTO, PTS, type BestRoles, type DefenseInfo, type TowerInfo, type ClientMsg, type FightInfo, type FighterInfo, type FlagEvent, type FlagGame, type FlagInfo, type MatchMode, type ServerMsg,
 } from './protocol';
-import { pickArena } from '../sim/arena';
+import { pickArena, type Arena } from '../sim/arena';
 import { qlookRotation } from '../sim/math';
 import { BUILD, buildRule } from '../sim/build';
 import { plateCells, sphereCells } from '../voxel/armor';
 import { BOTS, BotTerrain, cellKey, lineup, RoomBot, type BotShip, type BotWorld } from './room-bots';
+import { DEF, MOB_KINDS, Swarm, waveList, type MobKindName, type MobShip } from './room-mobs';
 import { decayOp, EDIT_Q, isOrdered, OP_DEGRADE, OP_PLATE, OP_REPAIR, opSize, readOp, writeOp, type EditOp } from './edits';
 
 /** role (index do MODES): stavitel staví a opravuje, ženista vrtá pancíř */
@@ -62,11 +66,21 @@ interface Game extends Omit<FlagGame, 'flags' | 'towers'> {
  * armor = pancíř postavený v zápase (cellKey → buňka); místnost ho počítá stejně jako klienti.
  * bots = týmy doplňují boti (do BOTS.TEAM lodí); mode = jak zápas začal (odveta)
  */
-interface Fight { at: number; end: number; score: [number, number]; f: Map<number, Fighter>; game?: Game; started: number; armor: Map<number, ArmorCell>; bots: boolean; mode: FlagMode | null }
+interface Fight { at: number; end: number; score: [number, number]; f: Map<number, Fighter>; game?: Game; def?: Defense; started: number; armor: Map<number, ArmorCell>; bots: boolean; mode: MatchMode | null }
+
+/**
+ * Obrana ostrova v místnosti: jádro a jeho trup, vlna (0 = před první), kdy začne
+ * další (0 = vlna běží), kdo se ještě narodí a kdy další, monstra, kdy a s jakým
+ * trupem šlo jádro naposled klientům
+ */
+interface Defense {
+  arena: Arena; core: { x: number; y: number; z: number }; hp: number; wave: number; next: number;
+  queue: MobKindName[]; spawnAt: number; swarm: Swarm; coreAt: number; coreHp: number; ticks: number;
+}
 
 /** Výsledek zápasu pro D1 (zapisuje lobby; identitu ověří podle tokenu) */
 export interface MatchResult {
-  mode: 'fight' | FlagMode; seed: number; started: number; duration: number; score: [number, number]; players: number;
+  mode: 'fight' | MatchMode; seed: number; started: number; duration: number; score: [number, number]; players: number;
   rows: { pid: string; tok: string; nick: string; team: 1 | 2; role: number; pts: number; caps: number; kills: number }[];
 }
 
@@ -135,7 +149,7 @@ export class RoomCore {
   private fight: Fight | null = null;
   private lastFight = -Infinity;
   /** odveta: poslední zápas (mód, boti, týmy hráčů) a kdo pro ni hlasoval */
-  private last: { mode: FlagMode | null; bots: boolean; teams: Map<number, 1 | 2> } | null = null;
+  private last: { mode: MatchMode | null; bots: boolean; teams: Map<number, 1 | 2> } | null = null;
   private votes = new Set<number>();
   /** boti: terén (podle seedu), poslední krok, pořadí jejich úprav */
   private terrain: BotTerrain | null = null;
@@ -225,8 +239,9 @@ export class RoomCore {
     p.t = t;
     this.relay(p);
     if (had && this.fight?.game) this.flagStep(p);
-    if (this.fight?.game) this.heal(p);
-    if (mobs && p.id === this.manager) {
+    if (this.fight?.game || this.fight?.def) this.heal(p);
+    // Obrana ostrova: monstra počítá místnost, tvory správce nepřeposílá
+    if (mobs && p.id === this.manager && !this.fight?.def) {
       const buf = encodeMobs(t, mobs);
       for (const o of this.players.values()) if (o.hello && o.id !== p.id) this.tx(o.id, buf);
     }
@@ -267,10 +282,10 @@ export class RoomCore {
     this.votes.delete(id);
     this.save(true);
     const f = this.fight;
-    if (f?.bots && p.hello) {
-      // poslední hráč odešel: boti sami nehrají (zápas zmizí bez výsledku); jinak místo po hráči doplní bot
+    if ((f?.bots || f?.def) && p.hello) {
+      // poslední hráč odešel: boti ani monstra sami nehrají (zápas zmizí bez výsledku); jinak místo po hráči doplní bot
       if (!this.count) { this.fight = null; this.lastFight = this.now(); this.removeBots(); }
-      else { this.fillBots(f); this.sendFight(); }
+      else if (f.bots) { this.fillBots(f); this.sendFight(); }
     }
   }
 
@@ -421,6 +436,8 @@ export class RoomCore {
     if (m?.t === 'fight' && p.hello) { this.startFight(null, m.bots === true); return; }
     if (m?.t === 'siege' && p.hello) { this.startFight('siege', m.bots === true); return; }
     if (m?.t === 'ctf' && p.hello) { this.startFight('ctf', m.bots === true); return; }
+    if (m?.t === 'defense' && p.hello) { this.startFight('defense', m.bots === true); return; }
+    if (m?.t === 'mhit' && p.hello) { this.mobHit(p, m.id, m.w); return; }
     if (m?.t === 'rematch' && p.hello) { this.vote(p); return; }
     if (m?.t === 'drop' && p.hello) { if (this.live(p.id)) this.flagDrop(p.id, true); return; }
     if (m?.t === 'hit' && p.hello) { this.hit(p, m.id, m.w); return; }
@@ -462,20 +479,26 @@ export class RoomCore {
    * příchodu (odveta: týmy z minula, noví do menšího); bots = prázdná místa doplní boti.
    * Veřejné kvůli headless simulaci (scripts/bot-siege.ts); hráči začínají zprávou.
    */
-  startFight(mode: FlagMode | null, bots = false, teams?: ReadonlyMap<number, 1 | 2>): void {
+  startFight(mode: MatchMode | null, bots = false, teams?: ReadonlyMap<number, 1 | 2>): void {
     const now = this.now();
     if (this.fight || (!teams && now - this.lastFight < NET.FIGHT_COOLDOWN)) return;
     this.votes.clear();
     const at = now + NET.FIGHT_DELAY;
     // Obléhání a CTF: horní mez konce (s prodloužením); skončí v finishFight
     const len = mode === 'siege' ? 2 * (NET.SIEGE_PREP_MS + NET.SIEGE_ROUND_MS) + NET.SIEGE_SWAP_MS
-      : mode === 'ctf' ? NET.CTF_MS + NET.OT_MS : NET.FIGHT_MS;
+      : mode === 'ctf' ? NET.CTF_MS + NET.OT_MS : mode === 'defense' ? DEF.MAX_MS : NET.FIGHT_MS;
     const f: Fight = { at, end: at + len, score: [0, 0], f: new Map(), started: now, armor: new Map(), bots, mode };
+    if (mode === 'defense') {
+      // jádro na vrcholu ostrova týmu 1; monstra přilétají ze strany ostrova týmu 2
+      const arena = pickArena(this.seed ?? 0), core = { ...arena.spot[0] };
+      const dir = { x: arena.isl[1].x - arena.isl[0].x, z: arena.isl[1].z - arena.isl[0].z };
+      f.def = { arena, core, hp: DEF.CORE_HP, wave: 0, next: at + DEF.PREP_MS, queue: [], spawnAt: 0, swarm: new Swarm(core, dir, this.rand), coreAt: 0, coreHp: DEF.CORE_HP, ticks: 0 };
+    }
     let i = 0;
     const humans = [...this.players.values()].filter((q) => q.hello && !q.bot).sort((a, b) => a.id - b.id);
     for (const o of humans) if (teams?.has(o.id)) this.enlist(f, o.id, teams.get(o.id)!, at);
-    for (const o of humans) if (!teams?.has(o.id)) this.enlist(f, o.id, teams ? this.smaller(f) : (i++ % 2 + 1) as 1 | 2, at);
-    if (mode) {
+    for (const o of humans) if (!teams?.has(o.id)) this.enlist(f, o.id, teams || f.def ? this.smaller(f) : (i++ % 2 + 1) as 1 | 2, at);
+    if (mode && mode !== 'defense') {
       const arena = pickArena(this.seed ?? 0);
       const flag = (team: 1 | 2): Flag => ({ team, s: 0, by: 0, ...arena.spot[team - 1], until: 0, nopick: 0, nopickUntil: 0, carriers: new Set(), passBy: 0, passAt: 0 });
       f.game = {
@@ -488,7 +511,7 @@ export class RoomCore {
     this.fillBots(f);
     this.fight = f;
     // zápas o vlajku začíná bez pancíře (zbytky z minula zmizí)
-    if (mode) this.decayArmor(3);
+    if (mode && mode !== 'defense') this.decayArmor(3);
     this.sendFight();
   }
 
@@ -542,7 +565,7 @@ export class RoomCore {
       let top = 0;
       for (const x of f.f.values()) if (x.role === r && x.pts > top) { top = x.pts; best[r] = x.id; }
     }
-    const endMsg: ServerMsg = { t: 'end', score: f.score, players, game: g && this.gameInfo(g), win: g && gameWinner(g), best };
+    const endMsg: ServerMsg = { t: 'end', score: f.score, players, game: g && this.gameInfo(g), win: g && gameWinner(g), best, def: f.def && this.defInfo(f.def) };
     this.io.spectate?.(endMsg);
     const end = JSON.stringify(endMsg);
     for (const o of this.players.values()) if (o.hello) this.tx(o.id, end);
@@ -554,7 +577,7 @@ export class RoomCore {
       if (p?.pid && !p.bot) rows.push({ pid: p.pid, tok: p.tok, nick: p.name, team: x.team, role: x.role, pts: x.pts, caps: x.caps, kills: x.kills });
     }
     if (rows.length) this.io.result({
-      mode: g?.mode ?? 'fight', seed: this.seed ?? 0, started: f.started, duration: Math.round((now - f.started) / 1000),
+      mode: f.def ? 'defense' : g?.mode ?? 'fight', seed: this.seed ?? 0, started: f.started, duration: Math.round((now - f.started) / 1000),
       score: g ? [...g.caps] : [...f.score], players: [...f.f.keys()].filter((id) => id < BOTS.ID0).length, rows,
     });
   }
@@ -683,8 +706,9 @@ export class RoomCore {
   /** Boti doplní oba týmy do BOTS.TEAM lodí (víc hráčů → víc míst) */
   private fillBots(f: Fight): void {
     if (!f.bots) return;
-    const size = Math.max(BOTS.TEAM, Math.ceil(this.count / 2));
-    for (const team of [1, 2] as const) {
+    // Obrana ostrova: jen tým 1 (coop) do BOTS.TEAM lodí
+    const size = Math.max(BOTS.TEAM, Math.ceil(this.count / (f.def ? 1 : 2)));
+    for (const team of f.def ? [1] as const : [1, 2] as const) {
       let n = 0;
       for (const x of f.f.values()) if (x.team === team) n++;
       for (; n < size; n++) {
@@ -709,7 +733,7 @@ export class RoomCore {
   private assignRoles(f: Fight): void {
     const g = f.game;
     for (const team of [1, 2] as const) {
-      const need = lineup(g?.mode ?? 'fight', g?.mode === 'siege' && g.def !== team);
+      const need = lineup(f.def ? 'defense' : g?.mode ?? 'fight', g?.mode === 'siege' && g.def !== team);
       const bots: Player[] = [];
       for (const x of f.f.values()) {
         if (x.team !== team) continue;
@@ -752,6 +776,7 @@ export class RoomCore {
 
   /** Běží boti (Worker kvůli nim tiká, i když hráči nic neposílají) */
   get ticking(): boolean {
+    if (this.fight?.def) return true;            // monstra Obrany ostrova
     for (const p of this.players.values()) if (p.bot) return true;
     return false;
   }
@@ -762,12 +787,18 @@ export class RoomCore {
     const f = this.fight, now = this.now();
     const dt = Math.min(0.25, Math.max(0, (now - this.lastTick) / 1000));
     this.lastTick = now;
-    if (!f || !f.bots || dt <= 0) return;
+    if (!f || dt <= 0) return;
     if (this.terrain?.seed !== (this.seed ?? 0)) this.terrain = new BotTerrain(this.seed ?? 0);
+    if (f.def) { this.defenseStep(f, f.def, now, dt); if (this.fight !== f) return; }
+    if (!f.bots) return;
     this.assignRoles(f);
     const w = this.botWorld(f, now);
     const acts = {
-      shoot: (by: number, target: number): void => { const p = this.players.get(by); if (p) this.hit(p, target, 0); },
+      shoot: (by: number, target: number): void => {
+        const p = this.players.get(by);
+        if (p && target >= DEF.ID0) this.mobHit(p, target - DEF.ID0, 0);
+        else if (p) this.hit(p, target, 0);
+      },
       drop: (by: number): void => { if (this.live(by)) this.flagDrop(by, true); },
       edit: (by: number, op: EditOp): void => {
         const p = this.players.get(by);
@@ -803,7 +834,7 @@ export class RoomCore {
       p.active = now;
       if (had && alive && f.game) this.flagStep(p);
       if (this.fight !== f) return;
-      if (alive && f.game) this.heal(p);
+      if (alive && (f.game || f.def)) this.heal(p);
       entries.push({ id: p.id, t: now, body });
     }
     if (!entries.length) return;
@@ -826,6 +857,15 @@ export class RoomCore {
         pos: { x: dv.getFloat32(0, true), y: dv.getFloat32(4, true), z: dv.getFloat32(8, true) },
         vel: { x: dv.getFloat32(12, true), y: dv.getFloat32(16, true), z: dv.getFloat32(20, true) },
       });
+    }
+    const d = f.def;
+    if (d) {
+      // Obrana ostrova: jádro jako vlastní vlajka (kolem ní hlídají), monstra jako soupeři
+      for (const m of d.swarm.mobs.values()) ships.push({ id: DEF.ID0 + m.id, team: 2, alive: true, protect: 0, role: 1, pos: m.pos, vel: m.vel });
+      return {
+        now, mode: 'defense', arena: d.arena, def: 0, start: f.at, play: f.at, rend: f.end, ot: false,
+        flags: [{ team: 1, s: 0, by: 0, ...d.core }], ships, armor: f.armor, mag: () => 0,
+      };
     }
     return {
       now, mode: g?.mode ?? 'fight', arena: g?.arena ?? null, def: g?.def ?? 0, start: g?.start ?? f.at, play: g?.play ?? f.at, rend: g?.rend ?? f.end, ot: g?.ot ?? false,
@@ -850,6 +890,7 @@ export class RoomCore {
   }
 
   private smaller(f: Fight): 1 | 2 {
+    if (f.def) return 1;
     let a = 0, b = 0;
     for (const x of f.f.values()) if (x.team === 1) a++; else b++;
     return a <= b ? 1 : 2;
@@ -861,7 +902,7 @@ export class RoomCore {
 
   private sendFight(ev?: FlagEvent): void {
     const f = this.fight;
-    const info: FightInfo | null = f ? { at: f.at, end: f.end, score: f.score, players: this.fighters(f), game: f.game && this.gameInfo(f.game) } : null;
+    const info: FightInfo | null = f ? { at: f.at, end: f.end, score: f.score, players: this.fighters(f), game: f.game && this.gameInfo(f.game), def: f.def && this.defInfo(f.def) } : null;
     const msg: ServerMsg = { t: 'fight', fight: info, ev };
     this.io.spectate?.(msg);
     const s = JSON.stringify(msg);
@@ -901,6 +942,97 @@ export class RoomCore {
     if (Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) > NET.HIT_RANGE) return;
     if (!this.hitToken(s, now)) return;
     this.damage(t, w === 1 ? NET.DRILL_DAMAGE : NET.GUN_DAMAGE, s);
+  }
+
+  /** Obrana ostrova pro klienty */
+  private defInfo(d: Defense): DefenseInfo {
+    return { arena: d.arena, core: { ...d.core }, hp: Math.ceil(d.hp), max: DEF.CORE_HP, wave: d.wave, next: d.next, left: d.queue.length + d.swarm.mobs.size };
+  }
+
+  /**
+   * Krok Obrany ostrova: vlny (první po PREP_MS, další WAVE_GAP po odražení
+   * předchozí), rození po SPAWN_EVERY, let a útok monster, trup jádra a snímek
+   * monster klientům. Zničené jádro zápas ukončí.
+   */
+  private defenseStep(f: Fight, d: Defense, now: number, dt: number): void {
+    if (now < f.at) return;
+    const t = this.terrain!;
+    if (d.next && now >= d.next) {
+      d.wave++;
+      d.next = 0;
+      d.queue = waveList(d.wave, f.f.size);
+      d.spawnAt = now;
+      this.sendFight({ k: 'wave', id: 0 });
+    }
+    if (!d.next) {
+      while (d.queue.length && now >= d.spawnAt && d.swarm.mobs.size < DEF.MAX_ALIVE) {
+        d.swarm.spawn(d.queue.shift()!, d.wave, t);
+        d.spawnAt += DEF.SPAWN_EVERY;
+      }
+      if (!d.queue.length && !d.swarm.mobs.size) {
+        // vlna odražena: body všem obráncům, pauza před další
+        f.score[0] = d.wave;
+        for (const x of f.f.values()) x.pts += PTS.WAVE;
+        d.next = now + DEF.WAVE_GAP;
+        this.sendFight({ k: 'cleared', id: 0 });
+      }
+    }
+    const ships: MobShip[] = [];
+    for (const x of f.f.values()) {
+      const p = this.players.get(x.id), alive = this.live(x.id);
+      if (!p?.body || !alive) continue;
+      const pos = { x: 0, y: 0, z: 0 };
+      if (bodyPos(p.body, pos) & FLAG_DEAD) continue;
+      ships.push({ id: x.id, pos, open: now >= x.protect });
+    }
+    d.swarm.step(dt, ships, t, {
+      bite: (id, dmg) => { const x = this.live(id); if (x && now >= x.protect) this.damage(x, dmg, null); },
+      core: (dmg) => { d.hp = Math.max(0, d.hp - dmg); },
+    });
+    if (this.fight !== f) return;
+    if (d.hp <= 0) {
+      this.sendFight({ k: 'coreDown', id: 0 });
+      this.finishFight(f);
+      return;
+    }
+    const hp = Math.ceil(d.hp);
+    if (hp !== d.coreHp && now - d.coreAt >= DEF.CORE_SEND_MS) {
+      d.coreHp = hp; d.coreAt = now;
+      const s = JSON.stringify({ t: 'core', hp } satisfies ServerMsg);
+      for (const o of this.players.values()) if (o.hello) this.tx(o.id, s);
+    }
+    // snímek monster (i prázdný: klient pozná, že zmizela)
+    if (d.ticks++ % DEF.SEND_EVERY === 0) {
+      const buf = encodeMobList(now, d.swarm.samples());
+      for (const o of this.players.values()) if (o.hello) this.tx(o.id, buf);
+    }
+  }
+
+  /**
+   * Zásah monstra hlášený střelcem (hráč nebo bot): Obrana běží, střelec žije,
+   * monstrum existuje, vzdálenost od posledního stavu střelce nejvýš HIT_RANGE,
+   * kadence jako u lodí. Sestřel: body podle druhu, asistence, skóre.
+   */
+  private mobHit(p: Player, id: unknown, w: unknown): void {
+    const f = this.fight, d = f?.def, now = this.now();
+    if (!f || !d || typeof id !== 'number') return;
+    const s = this.live(p.id), m = d.swarm.mobs.get(id);
+    if (!s || !m || !p.body) return;
+    bodyPos(p.body, this.pa);
+    if (dist3(this.pa, m.pos) > NET.HIT_RANGE || !this.hitToken(s, now)) return;
+    m.hp = Math.max(0, m.hp - (w === 1 ? NET.DRILL_DAMAGE : NET.GUN_DAMAGE));
+    m.dmg.set(s.id, now);
+    const msg = JSON.stringify({ t: 'mhp', id, hp: m.hp, by: p.id } satisfies ServerMsg);
+    for (const o of this.players.values()) if (o.hello) this.tx(o.id, msg);
+    if (m.hp > 0) return;
+    d.swarm.mobs.delete(id);
+    s.kills++;
+    s.pts += MOB_KINDS[m.kind].pts;
+    for (const [aid, at] of m.dmg) {
+      const o = f.f.get(aid);
+      if (o && aid !== s.id && now - at <= NET.DMG_ASSIST_MS) o.pts += PTS.KILL_ASSIST;
+    }
+    f.score[1]++;
   }
 
   /** Kadence zásahů: žeton (HIT_BURST, doplňuje se po HIT_REFILL_MS) */

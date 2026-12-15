@@ -378,6 +378,64 @@ blíž, delší vlny obránců nebo slabší léčení, ne pancíř. Mozek botů
 jednoduchý (žádný boost, uhýbání ani krytí za terénem), proto čísla ber jako
 odhad, ne měření pravidel.
 
+## Obrana ostrova: monstra s životy (M7, část 2)
+
+- **Mód** (plán §6, PvE, 1–4 hráči, coop): všichni v týmu 1 brání **jádro
+  ostrova** = místo vlajky týmu 1 v aréně (`pickArena`, vrchol ostrova). Monstra
+  přilétají ve vlnách z okraje (550 m od jádra, oblouk ±63° kolem směru
+  k ostrovu týmu 2) a útočí na jádro. Konec, když jádro padne (trup 600), nebo
+  po 40 minutách. Skóre zápasu = `[odražené vlny, sestřelená monstra]`.
+  Začátek `{t:'defense', bots}` jako u ostatních módů; s boty je tým doplněn
+  do 3 lodí (sestava stíhačka, 6DoF, stavitel, stíhačka).
+- **Monstra počítá místnost** (`src/net/room-mobs.ts`, krok v `RoomCore.tick`):
+  životy, let (bod s rychlostí nad profilem terénu jako boti) a útok. Klientům
+  je posílá 5× za sekundu jako `MSG_MOBS` (stejný formát jako monstra správce;
+  i prázdný snímek, ať zmizelá zmizí). Tvory správce místnost během Obrany
+  nepřeposílá. Objekt při Obraně tiká i bez botů.
+- **Druhy** (`MOB_KINDS`, vzhled z `creatures.ts`):
+
+  | Druh | Vzhled | Životy | Rychlost | Jádro /s | Lodě /s (dosah, doslech) | Body |
+  |---|---|---|---|---|---|---|
+  | medúza | jelly | 16 | 9 | 3 | – | 5 |
+  | drak | 5 živlů | 40 | 15 | 5 | 8 (30 m, 80 m) | 10 |
+  | červ | worm | 70 | 10 | 10 | – | 15 |
+  | boss | kamenný strážce | 400 | 6 | 25 | 12 (40 m, 60 m) | 60 |
+
+- **Vlny** (`waveList`, `DEF`): první 15 s po začátku, další 12 s po odražení
+  předchozí; monstra se rodí po 1,2 s, nejvýš 40 naráz. Vlna 1 má 4 monstra
+  (medúzy a drak), každá další o 2 víc (víc obránců než 3 → úměrně víc), od 3.
+  červi, od 4. víc draků, v každé 5. boss. S vlnou rostou životy (+12 %),
+  poškození (+8 %) a rychlost (+3 %, nejvýš ×1,5).
+- **Útok:** monstrum do 18 m od jádra mu ubírá trup; drak a boss se cestou
+  pustí do nejbližší lodi v doslechu (mimo ochranu po spawnu) a pronásledují
+  ji do dvojnásobku doslechu. Poškození lodí jde stejnou cestou jako náraz
+  (`hp`, `kill` s `by: 0`), respawn ve vlnách jako v ostatních módech.
+- **Zásahy:** střelec hlásí `{t:'mhit', id, w}`, místnost ověří jako u lodí:
+  Obrana běží, střelec žije, monstrum existuje, vzdálenost od posledního stavu
+  střelce nejvýš 380 m, kadence (žetony zásahů). Výsledek `{t:'mhp', id, hp, by}`
+  všem (0 = sestřel). Body: sestřel podle druhu, asistence 5 (zásah do 10 s),
+  odražená vlna 20 každému obránci (`PTS.WAVE`). Trup jádra chodí `{t:'core', hp}`
+  nejvýš 2× za sekundu, události vlny ve `fight` (`wave`, `cleared`, `coreDown`).
+- **Hráč sám v místnosti** posílá při Obraně stav jako s ostatními
+  (`RoomClient.roomMobs`): bez něj by místnost nevěděla, kde je (útok monster,
+  kontrola zásahů).
+- **Výsledky** jdou do D1 s módem `defense` (žebříček `GET /top?mode=defense`).
+- **Protokol** 13 (`defense`, `mhit`, `mhp`, `core`, `def` ve `fight` a `end`).
+- **Monstra ve volném letu** zůstávají kulisy (počítá je správce, ne místnost).
+
+### Obrana ostrova bot proti monstrům
+
+`npx tsx scripts/bot-defense.ts [zápasů] [první seed] [max vln]` odehraje Obranu
+se 3 boty obránci v `RoomCore` s falešnými hodinami (zápas ~0,2 s CPU) a vypíše
+pro každou vlnu počet monster, jejich životy, dobu, ztrátu trupu jádra a smrti.
+Mez hlídá `test/defense.test.ts` (aspoň 3 vlny, životy vln rostou).
+
+Výsledek (seedy 1–10): boti odrazí **7–9 vln (medián 8)**, zápas trvá ~8 minut.
+Vlny 1–4 (4–10 monster) odrazí za 37–50 s bez ztráty trupu jádra, boss ve
+vlně 5 zdrží na 64–86 s. Od vlny 8–10 (18+ monster, ~1 300 životů) monstra
+dolétnou k jádru rychleji, než je boti sestřelí, a jádro padne během jedné
+vlny. Obtížnost tedy roste plynule a zlom je kolem 8. vlny pro 3 lodě.
+
 ## První nasazení (ruční kroky v účtu)
 
 1. Účet Cloudflare (free plán stačí). V dashboardu **Workers & Pages** jednou

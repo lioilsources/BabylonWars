@@ -48,7 +48,7 @@ export default {
     if (url.pathname === '/hello' && req.method === 'POST') return json(await lobbyOf(env).hello(), origin, env);
     if (url.pathname === '/top' && req.method === 'GET') {
       const mode = url.searchParams.get('mode') ?? 'ctf';
-      if (!['fight', 'siege', 'ctf'].includes(mode)) return new Response('bad mode', { status: 400 });
+      if (!['fight', 'siege', 'ctf', 'defense'].includes(mode)) return new Response('bad mode', { status: 400 });
       return json(await lobbyOf(env).top(mode, url.searchParams.get('week') === '1'), origin, env);
     }
     const m = /^\/room\/([^/]+)$/.exec(url.pathname);

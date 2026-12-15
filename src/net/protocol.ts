@@ -8,7 +8,7 @@ import { WEAPON } from '../sim/weapons';
 import type { Arena } from '../sim/arena';
 
 /** Zvyš při každé nekompatibilní změně zpráv; starší klient dostane chybu `proto` */
-export const PROTO = 12;
+export const PROTO = 13;
 
 export const NET = {
   SEND_MS: 100,          // klient posílá stav 10× za sekundu
@@ -98,6 +98,7 @@ export const PTS = {
   HEAL: 1,           // léčení: za každých 10 bodů trupu spoluhráče
   TOWER_KILL: 20,    // zničená radarová věž soupeře
   BREACH: 25,        // první průraz pevnosti soupeře v kole (první rozbitá buňka jeho pancíře)
+  WAVE: 20,          // Obrana ostrova: odražená vlna (každému obránci); sestřel monstra podle druhu (MOB_KINDS)
 } as const;
 
 /** Kód místnosti: 5 znaků bez zaměnitelných (0/O, 1/I/L) */
@@ -146,6 +147,9 @@ export type ClientMsg =
   | { t: 'siege'; bots?: boolean }
   | { t: 'ctf'; bots?: boolean }
   | { t: 'drop' }
+  /** Obrana ostrova (PvE, coop): založ zápas; zásah monstra `id` (w jako u hit) */
+  | { t: 'defense'; bots?: boolean }
+  | { t: 'mhit'; id: number; w: number }
   /** po konci zápasu: hlas pro odvetu (stejný mód, stejné týmy) */
   | { t: 'rematch' }
   /** stavitel staví radarovou věž svého týmu (pata věže); zásah věže týmu `team` (w jako u hit) */
@@ -160,7 +164,18 @@ export interface FightInfo {
   at: number; end: number; score: [number, number]; players: FighterInfo[];
   /** Obléhání nebo CTF (bez něj Přestřelka) */
   game?: FlagGame;
+  /** Obrana ostrova (všichni v týmu 1; score = [odražené vlny, sestřelená monstra]) */
+  def?: DefenseInfo;
 }
+
+/**
+ * Obrana ostrova: jádro na vrcholu ostrova týmu 1 v aréně, jeho trup, vlna
+ * (0 = ještě nezačala), kdy začne další (čas místnosti, 0 = vlna běží),
+ * kolik monster vlny zbývá (i nenarozených)
+ */
+export interface DefenseInfo { arena: Arena; core: { x: number; y: number; z: number }; hp: number; max: number; wave: number; next: number; left: number }
+
+export type MatchMode = FlagMode | 'defense';
 
 /** Vlajka týmu `team` (stojí na arena.spot[team − 1]): s 0 doma, 1 nese ji `by`, 2 leží (vrátí se v `until`) */
 export interface FlagInfo { team: 1 | 2; s: 0 | 1 | 2; by: number; x: number; y: number; z: number; until: number }
@@ -187,9 +202,10 @@ export interface TowerInfo { x: number; y: number; z: number; hp: number; by: nu
 
 /**
  * Událost vlajky pro hlášky (id = hráč, f = tým, jehož vlajka, věž nebo pevnost to je;
- * ot = začalo prodloužení; breach = první průraz pancíře soupeře v kole)
+ * ot = začalo prodloužení; breach = první průraz pancíře soupeře v kole;
+ * Obrana ostrova: wave = začala vlna, cleared = vlna odražena, coreDown = jádro zničeno)
  */
-export type FlagEvent = { k: 'take' | 'drop' | 'pass' | 'return' | 'cap' | 'round' | 'ot' | 'tower' | 'towerDown' | 'breach'; id: number; f?: 1 | 2 };
+export type FlagEvent = { k: 'take' | 'drop' | 'pass' | 'return' | 'cap' | 'round' | 'ot' | 'tower' | 'towerDown' | 'breach' | 'wave' | 'cleared' | 'coreDown'; id: number; f?: 1 | 2 };
 
 /** Nejlepší hráč každé role (index do MODES: stavitel, běžec, ženista podle lodi); 0 = nikdo */
 export type BestRoles = [number, number, number];
@@ -215,7 +231,10 @@ export type ServerMsg =
   /** sestřel (by = 0: náraz); `back` = čas místnosti, kdy se vrátí (vlna) */
   | { t: 'kill'; id: number; by: number; back: number; score: [number, number] }
   /** konec Přestřelky s konečným skóre */
-  | { t: 'end'; score: [number, number]; players: FighterInfo[]; game?: FlagGame; win?: 0 | 1 | 2; best?: BestRoles }
+  | { t: 'end'; score: [number, number]; players: FighterInfo[]; game?: FlagGame; win?: 0 | 1 | 2; best?: BestRoles; def?: DefenseInfo }
+  /** Obrana ostrova: životy monstra po zásahu (0 = sestřel; by = střelec) a trup jádra */
+  | { t: 'mhp'; id: number; hp: number; by: number }
+  | { t: 'core'; hp: number }
   /** odveta: kolik hráčů hlasovalo a kolik je potřeba (pak zápas hned začne) */
   | { t: 'vote'; n: number; need: number }
   /** idle = vyřazen pro nečinnost (připojí se znovu, až se hráč pohne) */
