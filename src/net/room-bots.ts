@@ -24,6 +24,7 @@ import { SHIP_RADIUS } from '../sim/sim';
 import { WEAPON } from '../sim/weapons';
 import { MODES } from './codec';
 import { degradeOp, plateOp, repairOp, type EditOp } from './edits';
+import { DEF } from './room-mobs';
 
 export const BOTS = {
   ID0: 1000,            // id botů (hráči mají id od 1, vejde se do u16 snímku)
@@ -78,7 +79,8 @@ export interface BotFlag { team: 1 | 2; s: 0 | 1 | 2; by: number; x: number; y: 
 /** Co bot ví o zápase (místnost ho skládá jednou za krok) */
 export interface BotWorld {
   now: number;
-  mode: 'fight' | 'siege' | 'ctf';
+  /** defense = Obrana ostrova: vlajka v `flags` je jádro, monstra jsou v `ships` jako tým 2 */
+  mode: 'fight' | 'siege' | 'ctf' | 'defense';
   arena: Arena | null;
   def: 0 | 1 | 2; start: number; play: number; rend: number; ot: boolean;
   flags: readonly BotFlag[];
@@ -219,6 +221,7 @@ function gate(armor: ReadonlyMap<number, BotCell>, t: BotTerrain, F: P3, nx: num
 /** Sestava týmu podle úlohy (index do MODES); bot vezme první místo, které nemá hráč */
 export function lineup(mode: BotWorld['mode'], attack: boolean): number[] {
   if (mode === 'fight') return [ROLE_FIGHTER, ROLE_SPACE, ROLE_FIGHTER, ROLE_SPACE];
+  if (mode === 'defense') return [ROLE_FIGHTER, ROLE_SPACE, ROLE_SUB, ROLE_FIGHTER];
   if (mode === 'ctf') return [ROLE_SPACE, ROLE_SUB, ROLE_FIGHTER, ROLE_SPACE];
   return attack ? [ROLE_SPACE, ROLE_SPACE, ROLE_FIGHTER, ROLE_FIGHTER] : [ROLE_SUB, ROLE_FIGHTER, ROLE_SPACE, ROLE_FIGHTER];
 }
@@ -279,6 +282,7 @@ export class RoomBot {
   }
 
   private job(w: BotWorld, mates: readonly BotShip[]): Job {
+    if (w.mode === 'defense') return 'guard';   // Obrana ostrova: všichni hlídají jádro
     if (w.mode === 'fight' || !w.arena) return 'hunt';
     const attack = w.mode === 'siege' && w.def !== this.team;
     if (w.mode === 'siege') {
@@ -355,7 +359,7 @@ export class RoomBot {
       // obrana / lov: nejbližší soupeř u vlajky (v Přestřelce kdekoli)
       // útočníci hlídají okolí vlajky soupeře, obránci své, v Přestřelce kdekoli
       const home = job === 'hunt' ? null : job === 'run' || job === 'drill' ? theirs : ours;
-      const range = home ? BOTS.ENGAGE_R : BOTS.HUNT_R;
+      const range = home ? (w.mode === 'defense' ? DEF.ENGAGE_R : BOTS.ENGAGE_R) : BOTS.HUNT_R;
       let best = Infinity;
       for (const e of enemies) {
         const d = dist(home ?? this.pos, e.pos);

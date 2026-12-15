@@ -528,7 +528,13 @@ založí soukromou místnost, takže první zápas proti botům jde i o samotě.
 Odveta: tlačítko „Ještě jednou“ / `/again`, většina hráčů → stejný mód
 a týmy hned. Headless Obléhání bot proti botům (`scripts/bot-siege.ts`):
 0 donesení z 20 kol, viz M6. Protokol 12.
-**Zbývá:** monstra s životy a Obrana ostrova, duchové a denní výzva, herní
+Část 2 (místnost): monstra s životy a útokem počítá místnost
+(`src/net/room-mobs.ts`), mód Obrana ostrova (vlny na jádro ostrova, rostoucí
+obtížnost, konec zničením jádra, skóre vln), zásahy monster přes stejnou
+kontrolu jako lodě; headless `scripts/bot-defense.ts`: 3 boti odrazí 7–9 vln.
+Protokol 13.
+**Zbývá:** Obrana ostrova ve hře (kreslení monster z místnosti, zásahy, HUD,
+tlačítko a `/defense`), duchové a denní výzva, herní
 večery, Discord, `!join` na Twitchi, obrazovka žebříčků; boti zatím
 nepoužívají boost, neuhýbají a nevidí díry v terénu.
 
