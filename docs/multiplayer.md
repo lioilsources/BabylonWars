@@ -204,7 +204,7 @@ Plán: [`Prompts/01-PLAN-multiplayer.md`](../Prompts/01-PLAN-multiplayer.md). Ta
   chybě D1 se hraje dál, výsledek se jen nezapíše.
 - **Žebříček:** `GET /top?mode=ctf|siege|fight&week=1` — součet bodů ze zápasů
   s aspoň 4 hráči (celkově, nebo za 7 dní), 20 řádků, lobby ho drží 60 s
-  v paměti. Obrazovka žebříčku ve hře zatím není.
+  v paměti. Obrazovka žebříčků ve hře viz M7, část 3.
 - **Databáze:** vazba `DB` v `server/wrangler.jsonc` bez `database_id`; wrangler
   ji při prvním nasazení založí sám (jméno `babylonwars`). Token proto
   potřebuje i oprávnění **D1: Edit**. Lokálně (`wrangler dev`) je D1 v souboru.
@@ -446,6 +446,38 @@ Vlny 1–4 (4–10 monster) odrazí za 37–50 s bez ztráty trupu jádra, boss 
 vlně 5 zdrží na 64–86 s. Od vlny 8–10 (18+ monster, ~1 300 životů) monstra
 dolétnou k jádru rychleji, než je boti sestřelí, a jádro padne během jedné
 vlny. Obtížnost tedy roste plynule a zlom je kolem 8. vlny pro 3 lodě.
+
+## Denní výzva a duchové (M7, část 3)
+
+- **Výzva dne** (`src/net/daily.ts`): den = datum UTC. Z data plyne seed světa,
+  sůl trati a směr startu od domovského ostrova, takže všichni létají stejný
+  svět i stejnou trať se zajícem. Tlačítko „Denní výzva“ na úvodní obrazovce
+  nebo `/daily`: hra se znovu načte do světa dne (`?seed=…&daily=YYYY-MM-DD`,
+  bez místnosti) a jízda začne prvním gestem. Výzva je sólo; `/daily` = další
+  pokus, `/race stop` ji zruší.
+- **Výsledek:** `POST /daily` (identita z `/hello`, jméno, den, čas,
+  checkpointy, duch). Server hrubě kontroluje (celá trať, 20 s – 20 min, den
+  dnes nebo včera do 15 min po půlnoci) a zapíše **jeden řádek na hráče a den**
+  do D1 `daily_results`: nejlepší čas, počet pokusů a ducha nejlepší jízdy.
+  Horší pokus jen zvýší počet pokusů. Odpověď: nejlepší čas a pořadí dne.
+  Zápisy hlídá limit 20 za hodinu na hráče.
+- **Žebříček dne:** `GET /daily?day=` — 20 nejrychlejších (jméno, čas, pokusy),
+  lobby ho drží 60 s v paměti, lepší čas ho zneplatní.
+- **Duch** (`src/sim/ghost.ts`): pozice lodi každých 0,25 s, první bod jako
+  float32, dál rozdíly v decimetrech (int16); 20 min ≈ 28 kB, minuta ≈ 1,5 kB.
+  `GET /ghost?day=` vrátí ducha nejlepší jízdy dne a hra ho přehraje podle
+  času závodu jako průhlednou modrou stíhačku. Server ducha uloží, jen když jde
+  přečíst a délkou sedí k času; jinak uloží jen čas.
+- **Proč D1 a ne R2:** plán počítal s R2, ale R2 potřebuje bucket založený
+  v účtu (a zapnutí R2 v dashboardu). Duch je malý, proto leží v D1 vedle
+  výsledku (sloupec `ghost`, base64) a nic se ručně nezakládá. Kdyby duchů
+  bylo moc (5 GB D1), přesun do R2 = binding `GHOSTS` a klíč `day/pid`.
+- **Limit dotazů:** `/top`, `/daily` a `/ghost` mají v lobby limit 30 dotazů
+  za minutu na IP adresu (`NET.READS_PER_MIN`, `src/net/limits.ts`; pak 429).
+  Klient se ptá jen při otevřeném žebříčku nebo startu výzvy.
+- **Tabulky D1** vznikají samy (`SCHEMA` v `server/src/index.ts`, `CREATE …
+  IF NOT EXISTS` při prvním dotazu lobby), stejně jako u M5; ruční migrace
+  nejsou potřeba.
 
 ## První nasazení (ruční kroky v účtu)
 

@@ -44,3 +44,52 @@ export async function identity(roomsUrl: string): Promise<Ident | null> {
   try { localStorage.setItem(key, JSON.stringify({ pid: d.pid, tok: d.tok })); } catch { /* soukromé okno */ }
   return { pid: d.pid, tok: d.tok };
 }
+
+// --- denní výzva a žebříčky (M7 část 3) --------------------------------------
+
+export interface DailyRow { nick: string; time: number; tries: number }
+export interface TopRow { nick: string; pts: number; games: number; caps: number }
+export type DailyPost = { ok: true; best: number; rank: number; improved: boolean } | { ok: false; err: string };
+
+/** Výsledek denní výzvy (+ duch v base64); text/plain = bez CORS preflightu */
+export async function postDaily(roomsUrl: string, body: { pid: string; tok: string; nick: string; day: string; time: number; cp: number; cpTotal: number; ghost?: string }): Promise<DailyPost | null> {
+  try {
+    const r = await fetch(`${httpOf(roomsUrl)}/daily`, {
+      method: 'POST', headers: { 'content-type': 'text/plain' }, body: JSON.stringify(body), signal: AbortSignal.timeout(TIMEOUT_MS * 2),
+    });
+    const d = await r.json() as DailyPost;
+    return d && typeof d.ok === 'boolean' ? d : null;
+  } catch { return null; }
+}
+
+/** Duch nejlepší jízdy dne; null = žádný nebo nedostupné */
+export async function dailyGhost(roomsUrl: string, day: string): Promise<{ nick: string; time: number; ghost: string } | null> {
+  const d = await call(`${httpOf(roomsUrl)}/ghost?day=${day}`) as { nick?: unknown; time?: unknown; ghost?: unknown } | null;
+  return d && typeof d.ghost === 'string' && typeof d.time === 'number' ? { nick: String(d.nick ?? ''), time: d.time, ghost: d.ghost } : null;
+}
+
+/**
+ * Žebříčky pro obrazovku žebříčků: každý dotaz je požadavek Workeru, proto
+ * odpověď drží klient LEADER_CACHE_MS v paměti (server navíc 60 s a limit
+ * na adresu). null = nedostupné nebo vyčerpaný limit.
+ */
+const LEADER_CACHE_MS = 60_000;
+const leaderCache = new Map<string, { at: number; data: unknown }>();
+async function cached(url: string): Promise<unknown> {
+  const hit = leaderCache.get(url), now = Date.now();
+  if (hit && now - hit.at < LEADER_CACHE_MS) return hit.data;
+  const d = await call(url);
+  if (d !== null) leaderCache.set(url, { at: now, data: d });
+  return d;
+}
+export function forgetLeaders(): void { leaderCache.clear(); }
+
+export async function dailyTop(roomsUrl: string, day: string): Promise<DailyRow[] | null> {
+  const d = await cached(`${httpOf(roomsUrl)}/daily?day=${day}`) as { rows?: DailyRow[] } | null;
+  return Array.isArray(d?.rows) ? d.rows : null;
+}
+
+export async function modeTop(roomsUrl: string, mode: string, week: boolean): Promise<TopRow[] | null> {
+  const d = await cached(`${httpOf(roomsUrl)}/top?mode=${mode}${week ? '&week=1' : ''}`);
+  return Array.isArray(d) ? d as TopRow[] : null;
+}

@@ -16,6 +16,8 @@ export interface CommandContext {
   /** /race: false = závod už běží */
   startRace(): boolean;
   stopRace(): boolean;
+  /** /daily: denní výzva (jízda, případně nové načtení do světa dne) */
+  daily(): void;
   spawnMonster(species: string): boolean;
   /** /bot: přidá boty u nejbližšího ostrova; vrací počet přidaných */
   addBots(count: number, ally: boolean): number;
@@ -103,6 +105,7 @@ const COMMANDS: Record<string, { help: () => string; run: Handler }> = {
       ctx.say(t(ctx.startRace() ? 'race.started' : 'race.running'));
     },
   },
+  daily: { help: () => t('cmd.daily'), run: (_a, ctx) => ctx.daily() },
   monster: {
     help: () => t('cmd.monster'),
     run: (args, ctx) => {

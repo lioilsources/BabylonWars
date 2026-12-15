@@ -534,9 +534,15 @@ obtížnost, konec zničením jádra, skóre vln), zásahy monster přes stejnou
 kontrolu jako lodě; ve hře tlačítko „Obrana“ / `/defense` (i sám přes
 soukromou místnost), HUD s vlnou a trupem jádra, značka JÁDRO; headless
 `scripts/bot-defense.ts`: 3 boti odrazí 7–9 vln. Protokol 13.
+Část 3: denní výzva (`src/net/daily.ts`; svět, trať a start z data UTC,
+„Denní výzva“ / `/daily`, nejlepší čas a počet pokusů hráče za den v D1
+`daily_results`, `GET /daily` žebříček dne) a duchové (`src/sim/ghost.ts`,
+vzorek po 0,25 s v decimetrových rozdílech, ~1,5 kB za minutu; duch nejlepší
+jízdy dne leží v D1 místo R2 — bez ručního zakládání bucketu — a přehraje se
+jako průhledná stíhačka). Čtení žebříčků a ducha hlídá limit 30/min na adresu.
 **Zbývá:** Obranu ostrova ověřit hraním (tempo vln, síla draků proti
-lidem), monstra ve volném letu jsou dál kulisy; duchové a denní výzva, herní
-večery, Discord, `!join` na Twitchi, obrazovka žebříčků; boti zatím
+lidem), monstra ve volném letu jsou dál kulisy; herní večery, Discord,
+`!join` na Twitchi, obrazovka žebříčků; denní výzvu ověřit hraním; boti zatím
 nepoužívají boost, neuhýbají a nevidí díry v terénu.
 
 ### M8 — Obchody a pravidla (S)
