@@ -531,10 +531,11 @@ a týmy hned. Headless Obléhání bot proti botům (`scripts/bot-siege.ts`):
 Část 2 (místnost): monstra s životy a útokem počítá místnost
 (`src/net/room-mobs.ts`), mód Obrana ostrova (vlny na jádro ostrova, rostoucí
 obtížnost, konec zničením jádra, skóre vln), zásahy monster přes stejnou
-kontrolu jako lodě; headless `scripts/bot-defense.ts`: 3 boti odrazí 7–9 vln.
-Protokol 13.
-**Zbývá:** Obrana ostrova ve hře (kreslení monster z místnosti, zásahy, HUD,
-tlačítko a `/defense`), duchové a denní výzva, herní
+kontrolu jako lodě; ve hře tlačítko „Obrana“ / `/defense` (i sám přes
+soukromou místnost), HUD s vlnou a trupem jádra, značka JÁDRO; headless
+`scripts/bot-defense.ts`: 3 boti odrazí 7–9 vln. Protokol 13.
+**Zbývá:** Obranu ostrova ověřit hraním (tempo vln, síla draků proti
+lidem), monstra ve volném letu jsou dál kulisy; duchové a denní výzva, herní
 večery, Discord, `!join` na Twitchi, obrazovka žebříčků; boti zatím
 nepoužívají boost, neuhýbají a nevidí díry v terénu.
 

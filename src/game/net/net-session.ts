@@ -4,7 +4,7 @@
 // a dožene log úprav světa.
 import { FLAG_BOOST, FLAG_DEAD, FLAG_DRILL, FLAG_FIRE, FLAG_IFRAME, hullOf, MODES, newNetState } from '../../net/codec';
 import type { EditOp } from '../../net/edits';
-import { NET, parseRoomCode, roomCode, type FightInfo, type FighterInfo, type FlagEvent, type FlagGame, type FlagInfo, type RaceStart } from '../../net/protocol';
+import { NET, parseRoomCode, roomCode, type DefenseInfo, type FightInfo, type FighterInfo, type FlagEvent, type FlagGame, type FlagInfo, type RaceStart } from '../../net/protocol';
 import { formatTime } from '../../sim/race';
 import type { MobSample } from '../../sim/creatures';
 import { RoomClient } from '../../net/room-client';
@@ -40,7 +40,9 @@ export interface NetHost {
   /** místnost potvrdila můj zásah */
   hitConfirmed(): void;
   /** konec zápasu: konečné skóre a tabulka; o vlajku i stav hry a vítěz; best = jména nejlepších podle role (MODES) */
-  fightOver(score: [number, number], rows: BoardRow[], game?: FlagGame, win?: 0 | 1 | 2, best?: string[]): void;
+  fightOver(score: [number, number], rows: BoardRow[], game?: FlagGame, win?: 0 | 1 | 2, best?: string[], def?: DefenseInfo): void;
+  /** Obrana ostrova: místnost potvrdila zásah monstra / monstrum padlo (jméno střelce, můj sestřel) */
+  mobDown(id: number, by: string, mine: boolean): void;
   /** Obléhání / CTF: událost vlajky (jméno hráče, jeho tým, jsem to já, čí vlajka) */
   flagEvent(k: FlagEvent['k'], name: string, team: Team, me: boolean, flag: Team): void;
   /** odveta: hlasů / potřeba (zápas začne sám, až jich je dost) */
@@ -51,13 +53,13 @@ export interface FeedLine { by: string; byTeam: Team; victim: string; victimTeam
 export interface BoardRow { name: string; team: 1 | 2; kills: number; deaths: number; pts: number; caps: number; me: boolean }
 
 /** Přestřelka, jak ji klient zná (z místnosti, doplňovaná sestřely) */
-export interface FightState { at: number; end: number; score: [number, number]; players: Map<number, FighterInfo>; game?: FlagGame }
+export interface FightState { at: number; end: number; score: [number, number]; players: Map<number, FighterInfo>; game?: FlagGame; def?: DefenseInfo }
 
 /** kolik cizích úprav vykopat za snímek (dohánění logu nezamrzne hru) */
 const EDITS_PER_FRAME = 200;
 
 export type NetMsg = 'joining' | 'online' | 'joined' | 'left' | 'lost' | 'retry' | 'failed' | 'proto' | 'full' | 'off'
-  | 'race' | 'raceGo' | 'result' | 'idle' | 'notInRoom' | 'fight' | 'fightJoin' | 'fightGo' | 'fightBusy' | 'siege' | 'siegeJoin' | 'ctf' | 'ctfJoin';
+  | 'race' | 'raceGo' | 'result' | 'idle' | 'notInRoom' | 'fight' | 'fightJoin' | 'fightGo' | 'fightBusy' | 'siege' | 'siegeJoin' | 'ctf' | 'ctfJoin' | 'defense' | 'defenseJoin';
 
 const NET_RACE_S = NET.RACE_DELAY / 1000;
 const RETRIES = [1000, 2000, 4000, 8000, 15000];
@@ -73,7 +75,8 @@ export class NetSession {
   private state = newNetState();
   private pos = vec3();
   private att = quat();
-  private wasManager = false;
+  /** monstra počítá tahle hra (správce mimo Obranu ostrova) */
+  private wasLocal = false;
   /** společný závod: čeká na start / běží (pořadí v cíli) */
   private race: { at: number; start: RaceStart; started: boolean; place: number } | null = null;
   /** Přestřelka (null = žádná neběží) */
@@ -137,7 +140,7 @@ export class NetSession {
   }
 
   /** Monstra počítá tahle hra (mimo místnost, nebo jsme správce) */
-  get localMonsters(): boolean { return !this.client?.joined || this.client.manager; }
+  get localMonsters(): boolean { const c = this.client; return !c?.joined || (c.manager && !c.roomMobs); }
 
   /** /race v místnosti: závod pro všechny; false = nejsme online (závod jen pro sebe) */
   requestRace(start: RaceStart): boolean {
@@ -191,7 +194,7 @@ export class NetSession {
    * a zápas pustí po připojení: první zápas proti botům i bez kamarádů.
    * Vrací kód nové místnosti (hra ho dá do adresy), jinak null.
    */
-  start(mode: 'fight' | 'siege' | 'ctf', bots = true): string | null {
+  start(mode: 'fight' | 'siege' | 'ctf' | 'defense', bots = true): string | null {
     const c = this.client;
     if (this.status === 'off' && this.configured) {
       const code = this.join();
@@ -200,12 +203,12 @@ export class NetSession {
     }
     if (this.status !== 'online' || !c) { this.host.say('notInRoom'); return null; }
     if (this.fight) { this.host.say('fightBusy'); return null; }
-    if (mode === 'ctf') c.ctf(bots); else if (mode === 'siege') c.siege(bots); else c.fight(bots);
+    if (mode === 'ctf') c.ctf(bots); else if (mode === 'siege') c.siege(bots); else if (mode === 'defense') c.defense(bots); else c.fight(bots);
     return null;
   }
 
   /** zápas, který se pustí po připojení do nové místnosti */
-  private pendingStart: { mode: 'fight' | 'siege' | 'ctf'; bots: boolean } | null = null;
+  private pendingStart: { mode: 'fight' | 'siege' | 'ctf' | 'defense'; bots: boolean } | null = null;
 
   /** Po konci zápasu: hlas pro odvetu (stejný mód a týmy) */
   rematch(): void {
@@ -243,6 +246,9 @@ export class NetSession {
     for (const [peerId, sid] of this.shipOf) if (sid === shipId) { this.client.hit(peerId, drill); return; }
   }
 
+  /** Můj zásah monstra (Obrana ostrova; rozhodne místnost) */
+  mobHit(id: number, drill: boolean): void { if (this.fight?.def) this.client?.mobHit(id, drill); }
+
   /** Radarová věž mého týmu (stavitel; rozhodne místnost) */
   tower(x: number, y: number, z: number): void { if (this.fight?.game) this.client?.tower(x, y, z); }
 
@@ -278,7 +284,9 @@ export class NetSession {
     if (!info) { this.clearFight(); return; }
     const c = this.client!;
     const fresh = !this.fight;
-    this.fight = { at: info.at, end: info.end, score: info.score, players: new Map(info.players.map((p) => [p.id, { ...p }])), game: info.game };
+    this.fight = { at: info.at, end: info.end, score: info.score, players: new Map(info.players.map((p) => [p.id, { ...p }])), game: info.game, def: info.def };
+    // Obrana ostrova: monstra počítá místnost (i pro správce), stav posílám i sám
+    c.roomMobs = !!info.def;
     const m = this.host.match;
     m.pvp = true;
     m.local.roomHp = true;
@@ -290,7 +298,7 @@ export class NetSession {
     const me = this.fight.players.get(c.id);
     if (fresh) {
       this.fightGo = c.roomNow >= info.at;
-      const mode = info.game?.mode ?? 'fight';
+      const mode = info.def ? 'defense' : info.game?.mode ?? 'fight';
       const key: NetMsg = this.fightGo ? `${mode}Join` : mode;
       this.host.say(key, Math.max(0, Math.round((info.at - c.roomNow) / 1000)), me?.team === 2 ? 2 : 1);
     }
@@ -302,6 +310,7 @@ export class NetSession {
   private clearFight(): void {
     if (!this.fight) return;
     this.fight = null;
+    if (this.client) this.client.roomMobs = false;
     const m = this.host.match;
     m.pvp = false;
     m.local.roomHp = false;
@@ -416,8 +425,19 @@ export class NetSession {
           mine: e.by === c.id, me: e.id === c.id,
         }, pos);
       } else if (e.type === 'end') {
-        this.host.fightOver(e.score, this.board(e.players), e.game, e.win, e.best?.map((id) => (id ? this.nameOf(id) : '')));
+        this.host.fightOver(e.score, this.board(e.players), e.game, e.win, e.best?.map((id) => (id ? this.nameOf(id) : '')), e.def);
         this.clearFight();
+      } else if (e.type === 'mhp') {
+        if (e.hp > 0) { if (e.by === c.id) this.host.hitConfirmed(); }
+        else {
+          const k = this.fight?.players.get(e.by);
+          if (k) k.kills++;
+          if (this.fight) this.fight.score[1]++;
+          if (this.fight?.def) this.fight.def.left = Math.max(0, this.fight.def.left - 1);
+          this.host.mobDown(e.id, e.by ? this.nameOf(e.by) : '', e.by === c.id);
+        }
+      } else if (e.type === 'core') {
+        if (this.fight?.def) this.fight.def.hp = e.hp;
       } else if (e.type === 'vote') {
         this.host.vote(e.n, e.need);
       } else if (e.type === 'error' && e.code === 'idle') {
@@ -438,10 +458,10 @@ export class NetSession {
       this.host.startRace(this.race.start, ids.indexOf(c.id));
       this.host.say('raceGo');
     }
-    // monstra: správce je posílá, ostatní je kreslí podle něj
-    const manager = c.manager;
-    if (manager !== this.wasManager) { this.wasManager = manager; this.host.managerChanged(); }
-    if (c.joined && !manager) this.host.syncMobs(c.sampleMobs());
+    // monstra: správce je posílá, ostatní je kreslí podle něj (Obrana ostrova: všichni podle místnosti)
+    const manager = c.manager, local = this.localMonsters;
+    if (local !== this.wasLocal) { this.wasLocal = local; this.host.managerChanged(); }
+    if (!local) this.host.syncMobs(c.sampleMobs());
 
     const me = this.host.match.local;
     const s = me.ship, st = this.state;
@@ -452,7 +472,7 @@ export class NetSession {
     st.flags = (me.dead ? FLAG_DEAD : 0) | (s.boostTime > 0 ? FLAG_BOOST : 0) | (s.iframes > 0 ? FLAG_IFRAME : 0)
       | (me.firing && me.weapons.weapon !== 'build' && me.weapons.weapon !== 'tower' ? (me.weapons.weapon === 'drill' ? FLAG_DRILL : FLAG_FIRE) : 0);
     st.hp = s.hp;
-    c.update(st, manager ? this.host.mobs() : null);
+    c.update(st, manager && local ? this.host.mobs() : null);
 
     for (const [peerId, shipId] of this.shipOf) {
       const ship = this.host.match.ships.get(shipId);
