@@ -218,8 +218,10 @@ Plán: [`Prompts/01-PLAN-multiplayer.md`](../Prompts/01-PLAN-multiplayer.md). Ta
   ženista (6DoF) kanón + vrták, běžec (stíhačka) jen kanón. Mimo něj mají
   všichni kanón a vrták, ponorka bez místnosti i stavěč.
 - **Stavěč:** plát 3×3×1 kolmo na převažující osu pohledu, v buňce před
-  zasaženou plochou (do 14 m, jinak „není k čemu přichytit“). Mířením na
-  pancíř ho opraví (půl plátu). Zásobník 12, +1 za 2,5 s.
+  zasaženou plochou terénu nebo celého pancíře (do 14 m, jinak „není k čemu
+  přichytit“). Mířením na poškozený pancíř (do 2 m od zásahu) ho opraví (půl
+  plátu); na celý pancíř přidá další plát (druhá vrstva, záplata přes díru).
+  Zásobník 12, +1 za 2,5 s.
 - **Pravidla stavby** (klient hlásí, místnost rozhoduje): do 80 m od vlastní
   vlajky, ne blíž než 5 m k ní a 12 m ke spawnu, 400 plátů na tým a kolo,
   v prodloužení se nestaví. Hodnoty mají jediný zdroj `BUILD` v `src/sim/build.ts`.
@@ -252,8 +254,52 @@ Plán: [`Prompts/01-PLAN-multiplayer.md`](../Prompts/01-PLAN-multiplayer.md). Ta
   zelený, když stavět smí, červený, když ne.
 - **Protokol** 10 (`tower`, `thit`, věže v `FlagGame`).
 
-Zbývá: body za první průraz do komnaty s vlajkou (aréna zatím komnatu nemá)
-a akceptace deseti zkušebními zápasy Obléhání.
+## Průraz a měření opevnění (M6, část 3)
+
+- **Body za průraz** (náhrada „prvního průrazu do komnaty s vlajkou“ z plánu
+  §8; aréna komnatu nemá): ženista, který jako první v kole rozbije buňku
+  pancíře soupeře až na vzduch, dostane `PTS.BREACH` = 25 a všichni hlášku
+  „X prorazil pevnost“ (událost `breach`). Každý tým má jednu pevnost (všechen
+  jeho pancíř leží do 80 m od jeho vlajky), takže v Obléhání je průraz jeden
+  za kolo, v CTF jeden na každou pevnost za zápas. Druhé kolo počítá znovu.
+- **Protokol** 11 (událost `breach`).
+- **Měření** (`scripts/fortify-bench.ts`, meze hlídá `test/fortify.test.ts`):
+  stěna 9×9 ze dvou vrstev pancíře na skále, ženista 20 m před ní drží
+  spoušť, dokud je co pálit, a míří s rozptylem (náhodný bod v kruhu kolem
+  středu díry), stavitel 8 m před ní volí zásah, který nejvíc doplní chybějící
+  pancíř. Kód hry: `Weapons`, `degradeOp`, `aimBuild`, `plateOp`, `repairOp`,
+  průlet lodi tažená koule `SHIP_RADIUS`. Výsledky (medián z 20 běhů, souboje
+  z 10; cooldown stavěče už 1 s):
+
+  | Měření | Rozptyl 1,5 m | Rozptyl 2,5 m |
+  |---|---|---|
+  | Průraz 1 vrstvy (výstřelů; nádrž = 20) | 29 | 19 |
+  | Průraz 2 vrstev (výstřelů / čas s nabíjením) | 27 / 12,7 s | 27 / 12,7 s |
+  | Oprava díry, plný zásobník (zavřeno / 2 plné vrstvy) | 2,1 / 8,0 s | 2,1 / 11,0 s |
+  | Oprava díry, prázdný zásobník | 8,3 / 16,5 s | 10,8 / 27,8 s |
+  | 1 ženista proti staviteli, průraz do 60 s | 1/10 | 0/10 |
+  | 2 ženisté proti staviteli | 7/10 | 8/10 |
+  | 3 ženisté proti staviteli | 10/10 | 10/10 |
+
+  S rozptylem pod 1 m díra zůstane úzká (kulky proletí otvorem) a průraz
+  trvá 3–4 nádrže; ženista musí nosem kroužit.
+
+- **Co z toho plyne:** jedna vrstva padne do jedné nádrže (při rozptylu 2–2,5 m), dvě potřebují
+  o čtvrtinu až třetinu víc, takže průraz osamělého ženisty trvá i s
+  nabíjením ~12 s; dva ženisté to stihnou v jedné dávce. Díru zacelí stavitel
+  s plným zásobníkem za 8–11 s, s prázdným za 16–28 s (cíl ~15 s leží mezi).
+  Jeden ženista proti staviteli skoro nikdy neprorazí, dva většinou ano, tři
+  vždy: cíl „obrana vyhraje jeden na jednoho, útok ve dvou ne“ platí.
+  **Změna konstanty:** `BUILD.COOLDOWN` 0,35 → 1 s. S 0,35 s zacelil stavitel
+  díru za 3 s a proti dvěma ženistům držel v 7–8 z 10 soubojů. Trvalé tempo
+  stavby se nemění (dává ho zásobník, +1 plát za 2,5 s), jen dávka 12 plátů
+  trvá 12 s místo 4 s. Stavitel v měření je dokonalý (vidí celou stěnu, nikdo
+  na něj nestřílí), ve hře bude slabší.
+- **Co měření nepokrývá:** deset zápasů Obléhání. Boti (`src/sim/bot.ts`)
+  jen krouží kolem ostrova, vlajku nehledají a nestaví, a automat vlajky žije
+  v místnosti, ne v `Match`. Simulace zápasu by měřila mozek botů, ne
+  pravidla. Akceptaci „útočníci donesou vlajku aspoň ve 3 a nejvýš v 7 z 10“
+  je proto nutné ověřit hraním (stačí 2 na 2).
 
 ## První nasazení (ruční kroky v účtu)
 

@@ -446,7 +446,8 @@ async function boot(): Promise<void> {
       const mine = net.fight?.game?.mode === 'ctf' && flag !== 0 && flag === net.fighter?.team;
       const text = k === 'take' ? t(mine ? 'ctf.ownTake' : 'siege.take', name) : k === 'drop' ? t('siege.drop', name) : k === 'pass' ? t('siege.pass', name)
         : k === 'return' ? (name ? t('siege.returnBy', name) : t('siege.return')) : k === 'cap' ? t('siege.cap', name)
-          : k === 'ot' ? t('ctf.otStart') : k === 'tower' ? t('tower.up', name) : k === 'towerDown' ? t('tower.down', name) : t('siege.round2');
+          : k === 'ot' ? t('ctf.otStart') : k === 'tower' ? t('tower.up', name) : k === 'towerDown' ? t('tower.down', name)
+            : k === 'breach' ? t('fort.breach', name) : t('siege.round2');
       fightHud.note(text, team);
       hud.flash(me && k === 'take' ? t('siege.carry') : text, me ? '#FFD75E' : TEAM_COLOR[team]);
       audio.play(k === 'cap' || k === 'take' ? 'dw_impact_crystal' : 'dw_impact_crash', 0.5);

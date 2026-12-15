@@ -1,7 +1,7 @@
 // Stavěč (M6 plánu 01): stavitel (ponorka) přichytí plát pancíře 3×3×1 kolmo
 // na pohled k mřížce, nebo míří na pancíř a opraví ho. Jediný zdroj hodnot
 // opevnění; pravidla stavby kontroluje klient (hláška) i místnost (rozhoduje).
-import { isArmor } from '../voxel/armor';
+import { armorLevel, isArmor, sphereCells } from '../voxel/armor';
 import { raycast, newHit } from '../voxel/raycast';
 import { NODE_WALKABLE } from '../voxel/registry';
 import { arenaSpawn, type Arena } from './arena';
@@ -9,7 +9,7 @@ import { arenaSpawn, type Arena } from './arena';
 export const BUILD = {
   MAG: 12,             // plátů v zásobníku…
   REFILL_MS: 2500,     // …+1 za 2,5 s
-  COOLDOWN: 0.35,      // s mezi pláty při drženém tlačítku
+  COOLDOWN: 1,         // s mezi pláty a opravami při drženém tlačítku (měření M6: obrana drží 1 na 1, ne 2 na 1)
   REACH: 14,           // m dosah stavěče
   FLAG_MAX: 80,        // stavět jde do 80 m od vlastní vlajky…
   FLAG_MIN: 5,         // …ne blíž než 5 m k ní…
@@ -41,20 +41,26 @@ export type BuildAim =
 const hit = newHit();
 
 /**
- * Kam stavěč míří z bodu o ve směru d: na pancíř → oprava, na terén → plát
- * v buňce před zasaženou plochou (dotýká se terénu), kolmo na převažující
- * osu pohledu. Nic v dosahu → null (plát nesmí viset ve vzduchu).
+ * Kam stavěč míří z bodu o ve směru d: na poškozený pancíř → oprava, na terén
+ * nebo celý pancíř → plát v buňce před zasaženou plochou (dotýká se jí), kolmo
+ * na převažující osu pohledu. Nic v dosahu → null (plát nesmí viset ve vzduchu).
  */
 export function aimBuild(nodeAt: (x: number, y: number, z: number) => number,
   ox: number, oy: number, oz: number, dx: number, dy: number, dz: number): BuildAim | null {
   raycast((x, y, z) => NODE_WALKABLE[nodeAt(x, y, z)] === 1, ox, oy, oz, dx, dy, dz, BUILD.REACH, hit);
   if (!hit.hit) return null;
+  // výstřel zevnitř terénu nemá plochu
+  const face = hit.nx !== 0 || hit.ny !== 0 || hit.nz !== 0;
   if (isArmor(nodeAt(hit.x, hit.y, hit.z))) {
     const l = Math.hypot(dx, dy, dz) || 1;
-    return { kind: 'repair', x: ox + dx / l * hit.t, y: oy + dy / l * hit.t, z: oz + dz / l * hit.t };
+    const x = ox + dx / l * hit.t, y = oy + dy / l * hit.t, z = oz + dz / l * hit.t;
+    // poškozený pancíř v dosahu opravy → oprava; celý pancíř → další plát
+    // přichycený k jeho ploše (záplata přes díru, druhá vrstva stěny)
+    let damaged = false;
+    sphereCells(x, y, z, BUILD.REPAIR_R, (cx, cy, cz) => { const a = armorLevel(nodeAt(cx, cy, cz)); if (a && a < 3) damaged = true; });
+    if (damaged || !face) return { kind: 'repair', x, y, z };
   }
-  // výstřel zevnitř terénu nemá plochu
-  if (!hit.nx && !hit.ny && !hit.nz) return null;
+  if (!face) return null;
   const ax = Math.abs(dx), ay = Math.abs(dy), az = Math.abs(dz);
   const axis = ax >= ay && ax >= az ? 0 : ay >= az ? 1 : 2;
   return { kind: 'plate', x: hit.x + hit.nx, y: hit.y + hit.ny, z: hit.z + hit.nz, axis };
