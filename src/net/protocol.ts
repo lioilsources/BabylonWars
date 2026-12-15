@@ -8,7 +8,7 @@ import { WEAPON } from '../sim/weapons';
 import type { Arena } from '../sim/arena';
 
 /** Zvyš při každé nekompatibilní změně zpráv; starší klient dostane chybu `proto` */
-export const PROTO = 14;
+export const PROTO = 15;
 
 export const NET = {
   SEND_MS: 100,          // klient posílá stav 10× za sekundu
@@ -240,8 +240,15 @@ export type ServerMsg =
   | { t: 'core'; hp: number }
   /** odveta: kolik hráčů hlasovalo a kolik je potřeba (pak zápas hned začne) */
   | { t: 'vote'; n: number; need: number }
-  /** idle = vyřazen pro nečinnost (připojí se znovu, až se hráč pohne) */
-  | { t: 'error'; code: 'proto' | 'full' | 'hello' | 'idle' };
+  /** idle = vyřazen pro nečinnost (připojí se znovu, až se hráč pohne);
+   *  u `proto` i verze místnosti (klient pozná, kdo je starší: on, nebo server) */
+  | { t: 'error'; code: 'proto' | 'full' | 'hello' | 'idle'; proto?: number };
 
+/**
+ * Jméno hráče: jen vygenerované „Pilot 10“–„Pilot 99“ (klient ho losuje sám).
+ * Žádný volný text od hráčů = nic k moderování, zásady soukromí a věkové
+ * hodnocení s tím počítají (plán 01 §10 bod 8, M8). Cokoli jiného → „Pilot“.
+ */
+export const NAME_RE = /^Pilot \d{1,3}$/;
 export const cleanName = (n: unknown): string =>
-  (typeof n === 'string' ? n : '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, NET.NAME_MAX) || 'Pilot';
+  typeof n === 'string' && NAME_RE.test(n.trim()) ? n.trim() : 'Pilot';

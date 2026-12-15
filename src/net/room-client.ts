@@ -26,7 +26,7 @@ export type ClientEvent =
   | { type: 'result'; id: number; time: number; cp: number; cpTotal: number }
   | { type: 'joined'; id: number; name: string }
   | { type: 'left'; id: number }
-  | { type: 'error'; code: string }
+  | { type: 'error'; code: string; proto?: number }
   /** rychlý povel a značka od jiného hráče */
   | { type: 'say'; id: number; k: number }
   | { type: 'mark'; id: number; x: number; y: number; z: number }
@@ -158,7 +158,7 @@ export class RoomClient {
       case 'pong': this.clock.sample(m.c, m.s, this.now()); break;
       case 'race': this.events.push({ type: 'race', from: m.from, at: m.at, start: m.start }); break;
       case 'result': this.events.push({ type: 'result', id: m.id, time: m.time, cp: m.cp, cpTotal: m.cpTotal }); break;
-      case 'error': this.events.push({ type: 'error', code: m.code }); break;
+      case 'error': this.events.push({ type: 'error', code: m.code, ...(typeof m.proto === 'number' ? { proto: m.proto } : {}) }); break;
       case 'say': this.events.push({ type: 'say', id: m.id, k: m.k }); break;
       case 'mark': this.events.push({ type: 'mark', id: m.id, x: m.x, y: m.y, z: m.z }); break;
       case 'fight': this.events.push({ type: 'fight', fight: m.fight, ev: m.ev }); break;

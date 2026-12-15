@@ -29,6 +29,8 @@ export interface Env {
   ROOMS: DurableObjectNamespace<Room>;
   LOBBY: DurableObjectNamespace<Lobby>;
   ALLOWED_ORIGINS: string;
+  /** 'eu' = objekty jen v EU; lokální workerd jurisdikce neumí (npm run dev ji vypne) */
+  DO_JURISDICTION?: string;
   /** výsledky a žebříček; bez vazby se hraje dál, jen se nic nezapisuje */
   DB?: D1Database;
 }
@@ -39,7 +41,13 @@ export interface DailyGhost { nick: string; time: number; ghost: string }
 /** Výsledek POST /daily: nejlepší čas hráče dne a jeho pořadí */
 export type DailyPost = { ok: true; best: number; rank: number; improved: boolean } | { ok: false; err: 'bad' | 'auth' | 'limit' | 'db' };
 
-const lobbyOf = (env: Env): DurableObjectStub<Lobby> => env.LOBBY.get(env.LOBBY.idFromName('main'));
+// Objekty běží a ukládají data jen v EU (jurisdikce, plán 01 M8, zásady soukromí).
+// Pozor: jurisdikce mění id objektu (jiné id než bez ní), proto ji neměň za provozu.
+const inEu = (env: Env): boolean => env.DO_JURISDICTION === 'eu';
+const lobbyOf = (env: Env): DurableObjectStub<Lobby> => {
+  const ns = inEu(env) ? env.LOBBY.jurisdiction('eu') : env.LOBBY;
+  return ns.get(ns.idFromName('main'));
+};
 
 /** JSON pro hru z povoleného původu (CORS); jiné původy odpověď nepřečtou */
 function json(data: unknown, origin: string, env: Env, status = 200): Response {
@@ -91,7 +99,8 @@ export default {
     if (!m || !ROOM_CODE_RE.test(m[1])) return new Response('not found', { status: 404 });
     if (req.headers.get('Upgrade') !== 'websocket') return new Response('expected websocket', { status: 426 });
     if (!env.ALLOWED_ORIGINS.split(',').includes(origin)) return new Response('origin not allowed', { status: 403 });
-    return env.ROOMS.get(env.ROOMS.idFromName(m[1])).fetch(req);
+    const rooms = inEu(env) ? env.ROOMS.jurisdiction('eu') : env.ROOMS;
+    return rooms.get(rooms.idFromName(m[1])).fetch(req);
   },
 } satisfies ExportedHandler<Env>;
 
@@ -203,6 +212,7 @@ export class Lobby extends DurableObject<Env> {
   private days = new Map<string, { at: number; rows?: DailyRow[]; ghost?: DailyGhost | null }>();
   private reads = new RateLimit(NET.READS_PER_MIN, 60_000, () => Date.now());
   private posts = new RateLimit(DAILY.POSTS_PER_HOUR, 3_600_000, () => Date.now());
+  private pruned = 0;
 
   private keyOf(): Promise<CryptoKey> {
     this.key ??= (async () => {
@@ -217,6 +227,27 @@ export class Lobby extends DurableObject<Env> {
   private ensureSchema(db: D1Database): Promise<unknown> {
     this.schema ??= db.batch(SCHEMA.map((q) => db.prepare(q))).catch((e: unknown) => { this.schema = null; throw e; });
     return this.schema;
+  }
+
+  /**
+   * Doba uchování (RETAIN, zásady soukromí): úklid D1 nejvýš jednou denně,
+   * po zápisu výsledku. Chyba nevadí, zkusí se při dalším zápisu.
+   */
+  private prune(db: D1Database): void {
+    const now = Date.now();
+    if (now - this.pruned < RETAIN.EVERY_MS) return;
+    this.pruned = now;
+    const old = now - RETAIN.DATA_MS;
+    this.ctx.waitUntil(db.batch([
+      db.prepare('DELETE FROM match_players WHERE match_id IN (SELECT id FROM matches WHERE started_at < ?)').bind(old),
+      db.prepare('DELETE FROM matches WHERE started_at < ?').bind(old),
+      db.prepare('DELETE FROM daily_results WHERE day < ?').bind(dayKey(old)),
+      db.prepare('UPDATE daily_results SET ghost = NULL WHERE ghost IS NOT NULL AND day < ?').bind(dayKey(now - RETAIN.GHOST_MS)),
+      // hráč, který 12 měsíců nehrál: pryč i s výsledky
+      db.prepare('DELETE FROM match_players WHERE player_id IN (SELECT id FROM players WHERE last_seen < ?)').bind(old),
+      db.prepare('DELETE FROM daily_results WHERE player_id IN (SELECT id FROM players WHERE last_seen < ?)').bind(old),
+      db.prepare('DELETE FROM players WHERE last_seen < ?').bind(old),
+    ]).catch(() => { this.pruned = 0; }));
   }
 
   /** Nová identita: id + token (klient si je uloží) */
@@ -245,6 +276,7 @@ export class Lobby extends DurableObject<Env> {
           .bind(id, x.pid, x.team, MODES[x.role] ?? 'fighter', x.pts, x.caps, x.kills),
       ]),
     ]);
+    this.prune(db);
   }
 
   /** Žebříček módu (celkově, nebo za posledních 7 dní); TOP_CACHE_MS v paměti; null = limit */
@@ -346,6 +378,7 @@ export class Lobby extends DurableObject<Env> {
            time = MIN(time, excluded.time)`,
       ).bind(r.day, b.pid, r.time, now, ghost),
     ]);
+    this.prune(db);
     if (improved) this.days.delete(r.day);
     const best = improved ? r.time : old.time;
     const ahead = await db.prepare('SELECT COUNT(*) AS n FROM daily_results WHERE day = ? AND time < ?').bind(r.day, best).first<{ n: number }>();
@@ -393,6 +426,9 @@ function sqlStore(sql: SqlStorage): RoomStore {
     },
   };
 }
+
+/** Doba uchování dat v D1 (zásady soukromí, public/privacy.html): výsledky a hráči 12 měsíců od posledního zápasu, duchové 30 dní */
+const RETAIN = { DATA_MS: 365 * 86_400_000, GHOST_MS: 30 * 86_400_000, EVERY_MS: 86_400_000 } as const;
 
 /** Tabulky D1 (plán 01, §4.5); vznikají líně při prvním zápisu, žádné ruční migrace */
 const SCHEMA = [

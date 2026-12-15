@@ -1166,7 +1166,7 @@ export class RoomCore {
   }
 
   private reject(id: number, code: 'proto' | 'full'): void {
-    this.send(id, { t: 'error', code });
+    this.send(id, code === 'proto' ? { t: 'error', code, proto: PROTO } : { t: 'error', code });
     this.players.delete(id);
     this.io.close(id, 4000, code);
   }

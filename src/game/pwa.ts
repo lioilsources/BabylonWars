@@ -6,6 +6,12 @@ export function isNativeApp(): boolean {
   const c = (globalThis as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
   return c?.isNativePlatform?.() ?? false;
 }
+/** Platforma nativní obálky ('ios' | 'android'); na webu 'web' */
+export function nativePlatform(): 'ios' | 'android' | 'web' {
+  const c = (globalThis as { Capacitor?: { getPlatform?: () => string } }).Capacitor;
+  const p = isNativeApp() ? c?.getPlatform?.() : 'web';
+  return p === 'ios' || p === 'android' ? p : 'web';
+}
 /**
  * Nový deploy: sw.js se kontroluje bez HTTP cache a znovu při návratu do
  * záložky (mobil drží hru otevřenou dny). Když převezme řízení nový SW,

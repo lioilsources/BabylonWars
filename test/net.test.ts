@@ -181,7 +181,7 @@ describe('místnost + klienti přes falešnou síť', () => {
 
   it('tři hráči se vidí: interpolace sedí na skutečnou dráhu', () => {
     const net = new FakeNet(new Rng(11));
-    const cs = [net.connect('Ana'), net.connect('Bo'), net.connect('Cyd')];
+    const cs = [net.connect('Pilot 11'), net.connect('Pilot 22'), net.connect('Pilot 33')];
     const p = vec3(), q = quat();
     let worst = 0, checked = 0, jump = 0;
     const prevErr = new Map<string, { x: number; y: number; z: number }>();
@@ -201,7 +201,7 @@ describe('místnost + klienti přes falešnou síť', () => {
         checked++;
       }
     });
-    expect(cs.map((c) => [...c.peers.values()].map((x) => x.name).sort())).toEqual([['Bo', 'Cyd'], ['Ana', 'Cyd'], ['Ana', 'Bo']]);
+    expect(cs.map((c) => [...c.peers.values()].map((x) => x.name).sort())).toEqual([['Pilot 22', 'Pilot 33'], ['Pilot 11', 'Pilot 33'], ['Pilot 11', 'Pilot 22']]);
     expect(checked).toBeGreaterThan(1000);
     // posun je z odhadu hodin obou stran (45 m/s × desítky ms, při kolísání
     // 40–120 ms a snímcích po 16 ms) — stálý, loď se kvůli němu necuká
@@ -264,7 +264,7 @@ describe('místnost + klienti přes falešnou síť', () => {
     net.run(1000, () => {});
     expect(cs.every((c) => c.joined)).toBe(true);
     expect(late.events).toEqual([{ type: 'error', code: 'full' }]);
-    expect(old.events).toEqual([{ type: 'error', code: 'proto' }]);
+    expect(old.events).toEqual([{ type: 'error', code: 'proto', proto: PROTO }]);
     expect(net.closed.length).toBe(2);
     expect(net.room.count).toBe(NET.MAX_PLAYERS);
   });
@@ -275,8 +275,10 @@ describe('místnost + klienti přes falešnou síť', () => {
     const room = new RoomCore({ send: (_id, d) => sent.push(d), close: () => {} }, () => now);
     const a = room.open(), b = room.open();
     room.message(a, JSON.stringify({ t: 'hello', proto: PROTO, name: '<script>Evil\u0007' + 'x'.repeat(50) }));
-    room.message(b, JSON.stringify({ t: 'hello', proto: PROTO, name: 'B' }));
-    expect(room.attachment(a)!.name).toBe('scriptEvil' + 'x'.repeat(14));
+    room.message(b, JSON.stringify({ t: 'hello', proto: PROTO, name: ' Pilot 42 ' }));
+    // jen vygenerované jméno (žádný volný text od hráčů, M8)
+    expect(room.attachment(a)!.name).toBe('Pilot');
+    expect(room.attachment(b)!.name).toBe('Pilot 42');
     sent.length = 0;
     // 1 s po 5 ms = 200 stavů; projde dávka 5 + 25 doplněných za sekundu
     for (let i = 0; i < 200; i++) { now += 5; room.message(a, encodeState(st(i), now)); }
@@ -379,7 +381,7 @@ describe('M3: nečinní, šetření zpráv, povely a značky', () => {
 
   it('stojící hráč posílá jen udržovací stav a po 2 minutách ho místnost vyřadí', () => {
     const net = new FakeNet(new Rng(5));
-    const a = net.connect('Ana'), b = net.connect('Bo');
+    const a = net.connect('Pilot 11'), b = net.connect('Pilot 22');
     net.run(NET.IDLE_KICK_MS + 5000, (now) => { a.update(moving(now)); b.update(still); });
     expect(a.events.some((e) => e.type === 'left' && e.id === b.id)).toBe(true);
     expect(b.events.some((e) => e.type === 'error' && e.code === 'idle')).toBe(true);
@@ -391,12 +393,12 @@ describe('M3: nečinní, šetření zpráv, povely a značky', () => {
 
   it('sám v místnosti: pohyb hlásí „here“ a zůstane, kdo stojí, je vyřazen', () => {
     const net = new FakeNet(new Rng(6));
-    const a = net.connect('Ana');
+    const a = net.connect('Pilot 11');
     net.run(NET.IDLE_KICK_MS * 2, (now) => a.update(moving(now)));
     expect(a.events.some((e) => e.type === 'error')).toBe(false);
     expect(a.stats.states).toBe(0); // není komu posílat stav
     const net3 = new FakeNet(new Rng(8));
-    const c = net3.connect('Cyd');
+    const c = net3.connect('Pilot 33');
     net3.run(NET.IDLE_KICK_MS + 5000, () => c.update(still));
     // místnost bez zpráv vyřazuje z alarmu objektu (tady sweep ručně)
     net3.room.sweep();
@@ -406,7 +408,7 @@ describe('M3: nečinní, šetření zpráv, povely a značky', () => {
 
   it('povel a značka dojdou ostatním; spam a nesmysly ne', () => {
     const net = new FakeNet(new Rng(9));
-    const a = net.connect('Ana'), b = net.connect('Bo');
+    const a = net.connect('Pilot 11'), b = net.connect('Pilot 22');
     net.run(1500, (now) => { a.update(moving(now)); b.update(moving(now + 500)); });
     expect(a.say(2)).toBe(true);
     expect(a.say(3)).toBe(false); // moc brzy
@@ -430,7 +432,7 @@ describe('M4: Přestřelka (životy a zásahy v místnosti)', () => {
   const near = (k: number, ms: number, flags = 0): NetState => { const s = st(k * 100 + Math.sin(ms / 500), 300, 0); s.flags = flags; return s; };
   const setup = (seed: number): { net: FakeNet; a: RoomClient; b: RoomClient } => {
     const net = new FakeNet(new Rng(seed));
-    const a = net.connect('Ana'), b = net.connect('Bo');
+    const a = net.connect('Pilot 11'), b = net.connect('Pilot 22');
     net.run(1500, (now) => { a.update(near(0, now)); b.update(near(1, now)); });
     return { net, a, b };
   };
@@ -475,7 +477,7 @@ describe('M4: Přestřelka (životy a zásahy v místnosti)', () => {
 
   it('místnost zahodí podezřelé zásahy: vlastní tým, dostřel, výkrut, kadence', () => {
     const { net, a, b } = setup(22);
-    const c = net.connect('Cyd');
+    const c = net.connect('Pilot 33');
     net.run(1000, (now) => { a.update(near(0, now)); b.update(near(1, now)); c.update(near(2, now)); });
     a.fight();
     let flagsB = 0, far = false;
@@ -509,7 +511,7 @@ describe('M4: Přestřelka (životy a zásahy v místnosti)', () => {
     b.hurt(60); b.hurt(60);
     net.run(500, step);
     expect(of(a, 'kill')[0]).toMatchObject({ id: b.id, by: 0, score: [0, 0] });
-    const c = net.connect('Cyd');
+    const c = net.connect('Pilot 33');
     net.run(1000, (now) => { step(now); c.update(near(2, now)); });
     const fc = of(c, 'fight').at(-1)!.fight!;
     expect(fc.players.find((p) => p.id === c.id)!.team).toBe(1);
@@ -538,7 +540,7 @@ describe('M5: Obléhání (vlajka v místnosti)', () => {
 
   it('kolo: příprava, sebrání průletem, upuštění sestřelem, vrácení, donesení, výměna stran, vítěz', () => {
     const net = new FakeNet(new Rng(51));
-    const a = net.connect('Ana'), b = net.connect('Bo');
+    const a = net.connect('Pilot 11'), b = net.connect('Pilot 22');
     // každý letí k cíli rychlostí 30 m/s
     const pos: P[] = [{ x: 0, y: 300, z: 0 }, { x: 50, y: 300, z: 0 }];
     const goal: P[] = [{ ...pos[0] }, { ...pos[1] }];
@@ -611,7 +613,7 @@ describe('M5: Obléhání (vlajka v místnosti)', () => {
 
   it('přihrávka: odhozenou vlajku nesebere hned zase nosič, ale spoluhráč; sama se vrátí po 20 s', () => {
     const net = new FakeNet(new Rng(52));
-    const a = net.connect('Ana'), b = net.connect('Bo'), c = net.connect('Cyd');
+    const a = net.connect('Pilot 11'), b = net.connect('Pilot 22'), c = net.connect('Pilot 33');
     const pos: P[] = [{ x: 0, y: 300, z: 0 }, { x: 50, y: 300, z: 0 }, { x: 100, y: 300, z: 0 }];
     const step = (): void => { [a, b, c].forEach((cl, k) => cl.update(st(pos[k].x, pos[k].y, pos[k].z))); };
     net.run(1500, step);
@@ -666,8 +668,8 @@ describe('M5: CTF, body a výsledek zápasu', () => {
     const id = async (pid: string) => ({ pid, tok: await signId(key, pid) });
     const pidB = '00000000-0000-4000-8000-00000000000b', pidD = '00000000-0000-4000-8000-00000000000d';
     // a bez identity, c s podvrženým tokenem (místnost ho jen předá, ověří lobby)
-    const a = net.connect('Ana'), b = net.connect('Bo', PROTO, await id(pidB));
-    const c = net.connect('Cyd', PROTO, { pid: '00000000-0000-4000-8000-00000000000c', tok: 'AAAA' }), d = net.connect('Dan', PROTO, await id(pidD));
+    const a = net.connect('Pilot 11'), b = net.connect('Pilot 22', PROTO, await id(pidB));
+    const c = net.connect('Pilot 33', PROTO, { pid: '00000000-0000-4000-8000-00000000000c', tok: 'AAAA' }), d = net.connect('Pilot 44', PROTO, await id(pidD));
     const pos: P[] = [0, 1, 2, 3].map((k) => ({ x: k * 40, y: 600, z: 0 }));
     const { goal, step } = flyer(net, [a, b, c, d], pos, 120);
     net.run(1500, step);
@@ -724,14 +726,14 @@ describe('M5: CTF, body a výsledek zápasu', () => {
     expect(net.results).toHaveLength(1);
     const r = net.results[0];
     expect(r).toMatchObject({ mode: 'ctf', players: 4, score: [0, 3] });
-    expect(r.rows.map((x) => x.nick).sort()).toEqual(['Bo', 'Cyd', 'Dan']);
+    expect(r.rows.map((x) => x.nick).sort()).toEqual(['Pilot 22', 'Pilot 33', 'Pilot 44']);
     const ok = await Promise.all(r.rows.map((x) => verifyId(key, x.pid, x.tok)));
-    expect(r.rows.filter((_, i) => ok[i]).map((x) => x.nick).sort()).toEqual(['Bo', 'Dan']);
+    expect(r.rows.filter((_, i) => ok[i]).map((x) => x.nick).sort()).toEqual(['Pilot 22', 'Pilot 44']);
   });
 
   it('remíza v čase: prodloužení 2 min, pak remíza', () => {
     const net = new FakeNet(new Rng(62));
-    const a = net.connect('Ana'), b = net.connect('Bo');
+    const a = net.connect('Pilot 11'), b = net.connect('Pilot 22');
     const pos: P[] = [{ x: 0, y: 600, z: 0 }, { x: 40, y: 600, z: 0 }];
     const { step } = flyer(net, [a, b], pos, 0);
     net.run(1500, step);

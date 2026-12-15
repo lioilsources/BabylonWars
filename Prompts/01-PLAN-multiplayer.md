@@ -557,6 +557,24 @@ objekty i D1 držet v EU), dotazníky věkového hodnocení (hra s cizími lidmi
 chatu), odkazy do aplikace (`?room=` otevře nainstalovanou hru), kontrola
 verze v obchodních buildech, `docs/release.md`.
 
+**Stav:** hotovo v kódu a dokumentaci. Zásady soukromí (`public/privacy.html`,
+EN + CS): generované jméno, anonymní id, výsledky v D1, Cloudflare jako
+zpracovatel, data v EU, uchování 12 měsíců (duchové 30 dní, úklid `RETAIN`
+v lobby), bez volného chatu. Objekty v jurisdikci EU (`DO_JURISDICTION`),
+D1 s `"jurisdiction": "eu"` (jde jen při založení; server ještě nikdy nebyl
+nasazený, takže první nasazení ji založí rovnou v EU). Jméno hráče jen
+vygenerované „Pilot NN“ (server jiné nepřijme). Odpovědi pro IARC, Data
+safety, ASC Age Rating a App Privacy jako tabulky v `docs/release.md`.
+Odkazy do aplikace: schéma `doggiowars://room/KÓD` (Capacitor App plugin,
+`appUrlOpen` i spuštění odkazem), web v mobilu „Otevřít v aplikaci“ (po
+`APPS_LIVE`); Universal Links / App Links nejdou bez `.well-known` na kořeni
+domény (postup v `docs/release.md`). Kontrola verze: `error proto` nese verzi
+místnosti, starší aplikace dostane odkaz do obchodu, web „Načíst znovu“,
+starší server „aktualizuje se“; hra pro jednoho běží dál. Protokol 15.
+**Zbývá (vlastník):** vyplnit dotazníky v Play Console a ASC, doplnit
+`APP_STORE_ID` a po vydání `APPS_LIVE = true`; rozhodnout o doméně pro
+Universal Links; ověřit odkaz `doggiowars://` na zařízeních.
+
 ---
 
 ## 10. Na co se zapomnělo

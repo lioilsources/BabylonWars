@@ -510,6 +510,31 @@ vlny. Obtížnost tedy roste plynule a zlom je kolem 8. vlny pro 3 lodě.
   token v chatbridge (zápis přes IRC). To je rozhodnutí vlastníka; hra se
   kvůli tomu měnit nemusí.
 
+## Data v EU a doba uchování (M8)
+
+- **Durable Objects** (místnosti i lobby) běží v jurisdikci **EU**:
+  `env.ROOMS.jurisdiction('eu').idFromName(kód)` v `server/src/index.ts`, řídí
+  to proměnná `DO_JURISDICTION` = `eu` ve `wrangler.jsonc`. Jurisdikce mění id
+  objektu, takže ji za provozu neměň (místnosti by začaly znovu a lobby by
+  ztratilo klíč identit = všem hráčům neplatné tokeny). Lokální workerd
+  jurisdikce neumí, proto `npm run dev` spouští `--var DO_JURISDICTION:off`.
+- **D1** má jurisdikci **EU** (`"jurisdiction": "eu"` u `d1_databases`). Jde
+  nastavit **jen při založení databáze** a později změnit nejde; wrangler ji
+  při prvním nasazení založí sám právě s ní. Kdybys ji zakládal ručně:
+  `npx wrangler d1 create babylonwars --jurisdiction=eu` a vrácené
+  `database_id` doplň do `wrangler.jsonc`. Kontrola po založení: dashboard →
+  D1 → `babylonwars` → Jurisdiction `eu`. Location hint (`weur`) je jen
+  přání, ne záruka, a vedle jurisdikce se ignoruje.
+- Samotný Worker (příjem spojení) běží na celé síti Cloudflare; jurisdikce
+  hlídá, kde objekty a databáze běží a ukládají data.
+- **Doba uchování** (`RETAIN` v `server/src/index.ts`, slibují ji
+  [zásady soukromí](../public/privacy.html)): zápasy, výsledky denní výzvy
+  a hráči 12 měsíců od posledního zápisu, duchové 30 dní. Úklid spustí lobby
+  nejvýš jednou denně po zápisu výsledku.
+- **Jméno hráče** je jen vygenerované „Pilot NN“ (`cleanName` v
+  `src/net/protocol.ts`, jiné místnost i D1 nahradí „Pilot“): žádný volný text
+  od hráčů, na tom stojí zásady soukromí i věkové hodnocení (`docs/release.md`).
+
 ## První nasazení (ruční kroky v účtu)
 
 1. Účet Cloudflare (free plán stačí). V dashboardu **Workers & Pages** jednou
@@ -526,7 +551,9 @@ vlny. Obtížnost tedy roste plynule a zlom je kolem 8. vlny pro 3 lodě.
    ```
 
 5. Nasazení: Actions → **Rooms** → Run workflow (dál se nasazuje samo při změně
-   `server/` nebo `src/net/` na `main`). Na konci logu je adresa
+   `server/` nebo `src/net/` na `main`). První nasazení založí D1 `babylonwars`
+   v jurisdikci EU ([Data v EU](#data-v-eu-a-doba-uchování-m8)); zkontroluj
+   v dashboardu, že má Jurisdiction `eu`. Na konci logu je adresa
    `https://babylonwars-rooms.<subdoména>.workers.dev`; `…/health` vrací `ok`.
 6. Adresu dej hře jako repo variable (veřejná, není to tajemství) a znovu
    pusť Pages:
