@@ -105,6 +105,11 @@ const en = {
   'set.gyroAim': 'Gyro aiming (controller)', 'set.gyroSens': 'Gyro sensitivity',
   'gyro.tap': 'Tap the screen to allow the gyroscope.', 'gyro.denied': 'Gyroscope not available or not allowed.',
   'help.gyro': 'Gyro: tilt the phone to aim (like taking a photo) · hold R3 = gyro pauses, re-centre your hands',
+  'menu.defense': 'Defense', 'cmd.defense': '/defense — island defense for the whole room: waves of monsters attack the island core, together you hold out as long as you can; bots fill the team (/defense nobots without them)',
+  'net.defense': 'Island defense starts in @1 s — protect the CORE from the monsters!', 'net.defenseJoin': 'Island defense in progress — you joined the defenders.',
+  'def.title': 'Island defense', 'def.core': 'CORE', 'def.wave': 'Wave @1', 'def.next': 'wave @1 in @2', 'def.left': 'monsters @1',
+  'def.hull': 'core @1/@2', 'def.waveGo': 'Wave @1 — monsters incoming!', 'def.cleared': 'Wave @1 repelled!', 'def.coreDown': 'The core has fallen!',
+  'def.score': 'Waves @1 · monsters @2', 'def.over': 'Held out @1 waves', 'def.monster': 'monster', 'def.coreHit': 'The core is under attack!',
 };
 
 type Key = keyof typeof en;
@@ -212,6 +217,11 @@ const cs: Record<Key, string> = {
   'set.gyroAim': 'Míření gyroskopem (ovladač)', 'set.gyroSens': 'Citlivost gyra',
   'gyro.tap': 'Ťukni na obraz a povol gyroskop.', 'gyro.denied': 'Gyroskop není dostupný nebo není povolený.',
   'help.gyro': 'Gyro: natočením telefonu míříš (jako když fotíš) · držet R3 = gyro stojí, srovnej ruce',
+  'menu.defense': 'Obrana', 'cmd.defense': '/defense — obrana ostrova pro celou místnost: vlny monster útočí na jádro ostrova, společně vydržte co nejdéle; tým doplní boti (/defense nobots bez nich)',
+  'net.defense': 'Obrana ostrova začne za @1 s — braň JÁDRO před monstry!', 'net.defenseJoin': 'Běží obrana ostrova — přidal ses k obráncům.',
+  'def.title': 'Obrana ostrova', 'def.core': 'JÁDRO', 'def.wave': 'Vlna @1', 'def.next': 'vlna @1 za @2', 'def.left': 'monster @1',
+  'def.hull': 'jádro @1/@2', 'def.waveGo': 'Vlna @1 — monstra letí!', 'def.cleared': 'Vlna @1 odražena!', 'def.coreDown': 'Jádro padlo!',
+  'def.score': 'Vlny @1 · monstra @2', 'def.over': 'Vydrželi jste @1 vln', 'def.monster': 'monstrum', 'def.coreHit': 'Monstra útočí na jádro!',
 };
 
 const DICT: Record<Lang, Record<Key, string>> = { en, cs };

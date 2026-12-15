@@ -331,6 +331,7 @@ async function boot(): Promise<void> {
     fight: (bots) => startMatch('fight', bots),
     siege: (bots) => startMatch('siege', bots),
     ctf: (bots) => startMatch('ctf', bots),
+    defense: (bots) => startMatch('defense', bots),
     rematch: () => net.rematch(),
     drop: () => net.dropFlag(),
     setBridge: (url) => {
@@ -422,10 +423,10 @@ async function boot(): Promise<void> {
     fightSpawn: (team, slot, protect) => {
       // zvolená role (režim lodi) platí od spawnu; trup podle ní dá respawn
       if (sim.ship.mode !== settings.mode) sim.setMode(settings.mode);
-      const g = net.fight?.game;
-      if (g) {
-        // Obléhání a CTF: u vlastního ostrova arény, odvrácená strana
-        const sp = arenaSpawn(g.arena.isl[team - 1], g.arena.isl[2 - team], slot);
+      const arena = net.fight?.game?.arena ?? net.fight?.def?.arena;
+      if (arena) {
+        // Obléhání, CTF a Obrana ostrova: u vlastního ostrova arény, odvrácená strana
+        const sp = arenaSpawn(arena.isl[team - 1], arena.isl[2 - team], slot);
         teleport(sp.x, sp.y, sp.z, sp.yaw);
       } else {
         // týmy proti sobě na opačných stranách domovského ostrova, v řadě po 15 m
@@ -441,7 +442,14 @@ async function boot(): Promise<void> {
       if (k.mine) sim.award(`KILL! ${k.victim}`, KILL_POINTS, 10);
     },
     hitConfirmed: () => { hitT = 0.12; audio.play('dw_impact_crash', 0.25, 0.2); },
-    fightOver: (score, rows, game, win, best) => fightHud.over(score, rows, game, win, best),
+    fightOver: (score, rows, game, win, best, def) => fightHud.over(score, rows, game, win, best, def),
+    mobDown: (id, by, mine) => {
+      // Obrana ostrova: sestřelené monstrum vybuchne (zmizí s dalším snímkem z místnosti)
+      const c = creatures.list.find((q) => q.id === id);
+      if (c) { effects.fireBurst(c.pos.x, c.pos.y, c.pos.z); audio.play('dw_impact_crash', hearGain(c.pos.x, c.pos.y, c.pos.z, 400)); }
+      if (by) fightHud.feed({ by, byTeam: 1, victim: t('def.monster'), victimTeam: 2, mine, me: false });
+      if (mine) { hitT = 0.12; sim.award(`KILL! ${t('def.monster')}`, KILL_POINTS / 2, 6); }
+    },
     vote: (n, need) => fightHud.vote(n, need),
     flagEvent: (k, name, team, me, flag) => {
       // CTF: soupeř sebral naši vlajku → jiná hláška (je co honit)
@@ -449,7 +457,8 @@ async function boot(): Promise<void> {
       const text = k === 'take' ? t(mine ? 'ctf.ownTake' : 'siege.take', name) : k === 'drop' ? t('siege.drop', name) : k === 'pass' ? t('siege.pass', name)
         : k === 'return' ? (name ? t('siege.returnBy', name) : t('siege.return')) : k === 'cap' ? t('siege.cap', name)
           : k === 'ot' ? t('ctf.otStart') : k === 'tower' ? t('tower.up', name) : k === 'towerDown' ? t('tower.down', name)
-            : k === 'breach' ? t('fort.breach', name) : t('siege.round2');
+            : k === 'breach' ? t('fort.breach', name) : k === 'wave' ? t('def.waveGo', net.fight?.def?.wave ?? 0)
+              : k === 'cleared' ? t('def.cleared', net.fight?.def?.wave ?? 0) : k === 'coreDown' ? t('def.coreDown') : t('siege.round2');
       fightHud.note(text, team);
       hud.flash(me && k === 'take' ? t('siege.carry') : text, me ? '#FFD75E' : TEAM_COLOR[team]);
       audio.play(k === 'cap' || k === 'take' ? 'dw_impact_crystal' : 'dw_impact_crash', 0.5);
@@ -458,7 +467,7 @@ async function boot(): Promise<void> {
   });
   const fightHud = new FightHud(hudRoot, net);
   /** Zápas s boty místnosti; bez místnosti založí soukromou (hra proti botům i sám) */
-  const startMatch = (mode: 'fight' | 'siege' | 'ctf', bots = true): void => {
+  const startMatch = (mode: 'fight' | 'siege' | 'ctf' | 'defense', bots = true): void => {
     const code = net.start(mode, bots);
     if (code) setRoomParam(code);
   };
@@ -470,6 +479,7 @@ async function boot(): Promise<void> {
   document.getElementById('b-fight')!.classList.toggle('hidden', !net.configured);
   document.getElementById('b-siege')!.classList.toggle('hidden', !net.configured);
   document.getElementById('b-ctf')!.classList.toggle('hidden', !net.configured);
+  document.getElementById('b-defense')!.classList.toggle('hidden', !net.configured);
   const dropBtn = document.getElementById('b-drop')!;
   // Obléhání a CTF: vlajky a cíl jako značky (vzdálenost) a body na radaru
   const flagEl = document.createElement('div'), ownEl = document.createElement('div'), goalEl = document.createElement('div');
@@ -705,7 +715,8 @@ async function boot(): Promise<void> {
   for (const [id, fn] of [['b-console', openConsole], ['b-mode', toggleMode], ['b-weapon', cycleWeapon], ['b-map', () => map.toggle()],
     ['b-settings', openPanel], ['b-respawn', respawnHome], ['b-invite', openInvite], ['b-says', toggleSays], ['b-fight', fightButton],
     ['b-siege', () => { if (net.fight) fightHud.toggleBoard(); else startMatch('siege'); }],
-    ['b-ctf', () => { if (net.fight) fightHud.toggleBoard(); else startMatch('ctf'); }], ['b-drop', () => net.dropFlag()]] as const) {
+    ['b-ctf', () => { if (net.fight) fightHud.toggleBoard(); else startMatch('ctf'); }], ['b-drop', () => net.dropFlag()],
+    ['b-defense', () => { if (net.fight) fightHud.toggleBoard(); else startMatch('defense'); }]] as const) {
     const b = document.getElementById(id)!;
     b.addEventListener('click', (e) => { e.stopPropagation(); b.blur(); fn(); });
   }
@@ -839,6 +850,8 @@ async function boot(): Promise<void> {
     if (sim.race) blips.push({ x: sim.race.rabbit.pos.x, z: sim.race.rabbit.pos.z, color: '#ffd75e', size: 9 });
     for (const m of marks.values()) blips.push({ x: m.x, z: m.z, color: '#5ee0ff', size: 8 });
     for (const fl of net.fight?.game?.flags ?? []) if (net.flagPos(fl, flagAt)) blips.push({ x: flagAt.x, z: flagAt.z, color: TEAM_COLOR[fl.team], size: 12 });
+    const core = net.fight?.def?.core;
+    if (core) blips.push({ x: core.x, z: core.z, color: TEAM_COLOR[1], size: 13 });
     const g = net.fight?.game, mine = match.localShip.team;
     // věže: vlastní vždy, cizí jen na dohled
     for (const [i, tw] of (g?.towers ?? []).entries()) if (tw && (i + 1 === mine || seen(tw, g!, mine))) blips.push({ x: tw.x, z: tw.z, color: TEAM_COLOR[(i + 1) as 1 | 2], size: 11 });
@@ -1022,6 +1035,24 @@ async function boot(): Promise<void> {
           hitT = 0.12;
         }
       }
+      // Obrana ostrova: vlastní střely proti monstrům (hlava a články); zásah rozhodne místnost
+      if (net.fight?.def && creatures.list.length) {
+        for (const b of w.bullets) {
+          if (!b.alive) continue;
+          // úsečka, kterou kulka uletěla za snímek
+          const ax = b.x - b.vx * dt, ay = b.y - b.vy * dt, az = b.z - b.vz * dt, dx = b.x - ax, dy = b.y - ay, dz = b.z - az, dd = dx * dx + dy * dy + dz * dz;
+          const near = (p: Vec3, r: number): boolean => {
+            let k = dd > 0 ? ((p.x - ax) * dx + (p.y - ay) * dy + (p.z - az) * dz) / dd : 0;
+            k = k < 0 ? 0 : k > 1 ? 1 : k;
+            return Math.hypot(ax + dx * k - p.x, ay + dy * k - p.y, az + dz * k - p.z) <= r;
+          };
+          const c = creatures.list.find((q) => near(q.pos, q.def.headSize * 0.7 + WEAPON.HIT_RADIUS * 0.5) || q.segs.some((sg) => near(sg.pos, sg.sx * 0.6 + 0.5)));
+          if (!c) continue;
+          b.alive = false;
+          effects.fireBurst(b.x, b.y, b.z);
+          net.mobHit(c.id, b.drill);
+        }
+      }
     }
     const bl = collectBlips();
     hud.update(sim, settings, bl, gamepad.active || capPad);
@@ -1045,7 +1076,9 @@ async function boot(): Promise<void> {
       if (own && own.s !== 0 && net.flagPos(own, flagAt)) projectPoint(flagAt, ownEl, true, t('ctf.own'));
       else ownEl.style.display = 'none';
       // cíl: vlastní tyč, když útočíme (Obléhání) nebo nesu vlajku (CTF)
-      if (g && me && (g.mode === 'siege' ? me.team !== g.def : carrying)) projectPoint(g.arena.spot[me.team - 1], goalEl, true, t('siege.goal'));
+      const def = net.fight?.def;
+      if (def) projectPoint(def.core, goalEl, true, `${t('def.core')} ${Math.ceil(def.hp / def.max * 100)} %`);
+      else if (g && me && (g.mode === 'siege' ? me.team !== g.def : carrying)) projectPoint(g.arena.spot[me.team - 1], goalEl, true, t('siege.goal'));
       else goalEl.style.display = 'none';
       dropBtn.classList.toggle('hidden', !carrying);
     }

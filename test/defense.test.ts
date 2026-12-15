@@ -87,6 +87,10 @@ describe('Obrana ostrova', () => {
     expect(net.room.ticking).toBe(true);          // monstra tikají i bez botů
     net.run(DEF.SPAWN_EVERY + 300, step);
     expect(net.got.some((m) => m.t === 'mobs' && m.n > 0)).toBe(true);
+    // klient je správce monster, ale při Obraně kreslí monstra místnosti
+    expect(a.manager).toBe(true);
+    expect(a.sampleMobs().length).toBeGreaterThan(0);
+    expect(a.events.some((e) => e.type === 'fight' && e.fight?.def?.wave === 1)).toBe(true);
     const mob = [...d.swarm.mobs.values()][0];
     // daleko: zásah se zahodí
     me = st(mob.pos.x + 2000, 400, mob.pos.z);
@@ -101,6 +105,7 @@ describe('Obrana ostrova', () => {
     net.run(100, step);
     expect(mob.hp).toBe(mob.max - NET.GUN_DAMAGE);
     expect(net.got.some((m) => m.t === 'mhp' && m.id === mob.id && m.by === a.id)).toBe(true);
+    expect(a.events.some((e) => e.type === 'mhp' && e.id === mob.id)).toBe(true);
     // dostřílet (kadence: dávka HIT_BURST, pak 10 za sekundu)
     for (let i = 0; i < 20 && d.swarm.mobs.has(mob.id); i++) {
       me = st(mob.pos.x + 30, mob.pos.y, mob.pos.z);

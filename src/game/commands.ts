@@ -27,6 +27,8 @@ export interface CommandContext {
   /** /siege: Obléhání; /ctf: vlajky obou týmů; /drop: přihrávka vlajky */
   siege(bots: boolean): void;
   ctf(bots: boolean): void;
+  /** /defense: Obrana ostrova (coop proti vlnám monster) */
+  defense(bots: boolean): void;
   /** /again: hlas pro odvetu po konci zápasu */
   rematch(): void;
   drop(): void;
@@ -126,6 +128,7 @@ const COMMANDS: Record<string, { help: () => string; run: Handler }> = {
   fight: { help: () => t('cmd.fight'), run: (a, ctx) => ctx.fight(!noBots(a)) },
   siege: { help: () => t('cmd.siege'), run: (a, ctx) => ctx.siege(!noBots(a)) },
   ctf: { help: () => t('cmd.ctf'), run: (a, ctx) => ctx.ctf(!noBots(a)) },
+  defense: { help: () => t('cmd.defense'), run: (a, ctx) => ctx.defense(!noBots(a)) },
   again: { help: () => t('cmd.again'), run: (_a, ctx) => ctx.rematch() },
   drop: { help: () => t('cmd.drop'), run: (_a, ctx) => ctx.drop() },
   bridge: {

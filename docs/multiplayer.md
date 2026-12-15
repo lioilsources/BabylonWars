@@ -421,6 +421,17 @@ odhad, ne měření pravidel.
   kontrola zásahů).
 - **Výsledky** jdou do D1 s módem `defense` (žebříček `GET /top?mode=defense`).
 - **Protokol** 13 (`defense`, `mhit`, `mhp`, `core`, `def` ve `fight` a `end`).
+- **Ve hře:** tlačítko „Obrana“ nebo `/defense` (`/defense nobots` bez botů);
+  bez místnosti založí soukromou jako ostatní módy, takže jde hrát i sám.
+  Spawn u ostrova týmu 1 na odvrácené straně. Monstra se kreslí ze snímků
+  místnosti (i u správce, `NetSession.localMonsters`), vlastní střely proti
+  nim (hlava a články, úsečka letu za snímek) hlásí `mhit`, potvrzený zásah
+  rozsvítí zaměřovač, sestřel = výbuch a řádek v přehledu.
+- **HUD:** lišta „Obrana ostrova · Vlna N · monster K · jádro hp/600“ (mezi
+  vlnami odpočet další), značka JÁDRO s procenty trupu a jádro na radaru,
+  hlášky vlny („Vlna N — monstra letí!“, „odražena“, „Jádro padlo!“) a nejvýš
+  jednou za 10 s „Monstra útočí na jádro!“. Na konci tabulka „Vydrželi jste
+  N vln“ s body, sestřely a smrtmi a tlačítko odvety.
 - **Monstra ve volném letu** zůstávají kulisy (počítá je správce, ne místnost).
 
 ### Obrana ostrova bot proti monstrům

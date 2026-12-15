@@ -12,7 +12,7 @@ import { decodeEdits, decodeMobs, decodeSnap, encodeEdit, encodeState, MSG_EDITS
 import { isOrdered, type EditOp } from './edits';
 import type { MobSample } from '../sim/creatures';
 import { MobTrack, Track } from './interp';
-import { NET, PROTO, type ClientMsg, type FightInfo, type FighterInfo, type BestRoles, type FlagEvent, type FlagGame, type RaceStart, type ServerMsg } from './protocol';
+import { NET, PROTO, type ClientMsg, type FightInfo, type FighterInfo, type BestRoles, type DefenseInfo, type FlagEvent, type FlagGame, type RaceStart, type ServerMsg } from './protocol';
 import type { Quat, Vec3 } from '../sim/math';
 
 export interface Transport { send(data: string | ArrayBuffer): void }
@@ -34,7 +34,10 @@ export type ClientEvent =
   | { type: 'fight'; fight: FightInfo | null; ev?: FlagEvent }
   | { type: 'hp'; id: number; hp: number; by: number }
   | { type: 'kill'; id: number; by: number; back: number; score: [number, number] }
-  | { type: 'end'; score: [number, number]; players: FighterInfo[]; game?: FlagGame; win?: 0 | 1 | 2; best?: BestRoles }
+  | { type: 'end'; score: [number, number]; players: FighterInfo[]; game?: FlagGame; win?: 0 | 1 | 2; best?: BestRoles; def?: DefenseInfo }
+  /** Obrana ostrova: životy monstra po zásahu (0 = sestřel), trup jádra */
+  | { type: 'mhp'; id: number; hp: number; by: number }
+  | { type: 'core'; hp: number }
   /** odveta: hlasů / potřeba */
   | { type: 'vote'; n: number; need: number };
 
@@ -158,7 +161,9 @@ export class RoomClient {
       case 'fight': this.events.push({ type: 'fight', fight: m.fight, ev: m.ev }); break;
       case 'hp': this.events.push({ type: 'hp', id: m.id, hp: m.hp, by: m.by }); break;
       case 'kill': this.events.push({ type: 'kill', id: m.id, by: m.by, back: m.back, score: m.score }); break;
-      case 'end': this.events.push({ type: 'end', score: m.score, players: m.players, game: m.game, win: m.win, best: m.best }); break;
+      case 'end': this.events.push({ type: 'end', score: m.score, players: m.players, game: m.game, win: m.win, best: m.best, def: m.def }); break;
+      case 'mhp': this.events.push({ type: 'mhp', id: m.id, hp: m.hp, by: m.by }); break;
+      case 'core': this.events.push({ type: 'core', hp: m.hp }); break;
       case 'vote': this.events.push({ type: 'vote', n: m.n, need: m.need }); break;
     }
   }
