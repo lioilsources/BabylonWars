@@ -23,10 +23,12 @@ export interface CommandContext {
   /** /room: undefined = nová místnost (nebo stav, když už v nějaké jsem), 'off' = odejít */
   room(arg: string | undefined): void;
   /** /fight: Přestřelka pro místnost */
-  fight(): void;
+  fight(bots: boolean): void;
   /** /siege: Obléhání; /ctf: vlajky obou týmů; /drop: přihrávka vlajky */
-  siege(): void;
-  ctf(): void;
+  siege(bots: boolean): void;
+  ctf(bots: boolean): void;
+  /** /again: hlas pro odvetu po konci zápasu */
+  rematch(): void;
   drop(): void;
   species: readonly string[];
   /** /gp: živý výpis ovladače */
@@ -120,9 +122,11 @@ const COMMANDS: Record<string, { help: () => string; run: Handler }> = {
     help: () => t('cmd.room'),
     run: (args, ctx) => ctx.room(args[0]),
   },
-  fight: { help: () => t('cmd.fight'), run: (_a, ctx) => ctx.fight() },
-  siege: { help: () => t('cmd.siege'), run: (_a, ctx) => ctx.siege() },
-  ctf: { help: () => t('cmd.ctf'), run: (_a, ctx) => ctx.ctf() },
+  // `/siege nobots` (stejně fight, ctf): bez botů místnosti, jen hráči
+  fight: { help: () => t('cmd.fight'), run: (a, ctx) => ctx.fight(!noBots(a)) },
+  siege: { help: () => t('cmd.siege'), run: (a, ctx) => ctx.siege(!noBots(a)) },
+  ctf: { help: () => t('cmd.ctf'), run: (a, ctx) => ctx.ctf(!noBots(a)) },
+  again: { help: () => t('cmd.again'), run: (_a, ctx) => ctx.rematch() },
   drop: { help: () => t('cmd.drop'), run: (_a, ctx) => ctx.drop() },
   bridge: {
     help: () => t('cmd.bridge'),
@@ -182,3 +186,6 @@ export class Console {
     this.hideT = window.setTimeout(() => this.log.classList.remove('open'), 6000);
   }
 }
+
+/** argument `nobots` / `0`: zápas bez botů místnosti */
+const noBots = (a: string[]): boolean => ['nobots', '0', 'off'].includes((a[0] ?? '').toLowerCase());

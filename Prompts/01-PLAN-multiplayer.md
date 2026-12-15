@@ -506,12 +506,31 @@ nádrže (jedna vrstva za 1), díru zacelí stavitel s plným zásobníkem za 8�
 s prázdným za 16–28 s; jeden ženista proti staviteli neprorazí, dva většinou
 ano. Podle měření prodloužen cooldown stavěče 0,35 → 1 s (jinak obrana
 držela i proti dvěma).
-**Zbývá na hraní:** deset zkušebních zápasů Obléhání (stačí 2 na 2). Boti
-jen krouží a vlajku neznají, takže zápas s nimi akceptaci nenahradí.
+**Zbývá na hraní:** deset zkušebních zápasů Obléhání (stačí 2 na 2,
+`/siege nobots`). Boti z M7 Obléhání hrají (staví, prorážejí, berou vlajku),
+ale v deseti zápasech bot proti botům (`scripts/bot-siege.ts`, 3 na 3)
+útočníci nedonesli vlajku ani jednou (0 z 20 kol, průraz v 19 z 20):
+nosič padne dřív, než doletí domů, obránci vyhrávají přestřelku 1,7–3 : 1
+(spawn u vlajky, léčení, kryt pancíře). Akceptaci to nesplňuje ani
+nenahrazuje; podrobnosti v `docs/multiplayer.md`.
 
 ### M7 — Aby nebylo prázdno (L, po částech)
 Boti, monstra s životy a útokem a mód Obrana ostrova, duchové a denní výzva,
 herní večery, Discord, `!join` na Twitchi, žebříčky, odveta.
+
+**Stav:** část 1 hotová — boti v místnosti (`src/net/room-bots.ts`, běží
+v `RoomCore`, bez příchozích zpráv) doplní týmy Přestřelky, Obléhání a CTF
+do 3 lodí, pozdní příchozí vezme místo botovi a odchozího nahradí bot; role
+stavitel (krychle z plátů kolem vlajky, opravy), ženista (sraz, vrtání,
+vlet pro vlajku, přihrávka), běžec a obránci; střílí přes stejnou kontrolu
+zásahů jako hráči a respawnují ve vlnách. Bez místnosti tlačítko zápasu
+založí soukromou místnost, takže první zápas proti botům jde i o samotě.
+Odveta: tlačítko „Ještě jednou“ / `/again`, většina hráčů → stejný mód
+a týmy hned. Headless Obléhání bot proti botům (`scripts/bot-siege.ts`):
+0 donesení z 20 kol, viz M6. Protokol 12.
+**Zbývá:** monstra s životy a Obrana ostrova, duchové a denní výzva, herní
+večery, Discord, `!join` na Twitchi, obrazovka žebříčků; boti zatím
+nepoužívají boost, neuhýbají a nevidí díry v terénu.
 
 ### M8 — Obchody a pravidla (S)
 Zásady soukromí (jméno, anonymní id, zpracovatel Cloudflare; ověř, že jde

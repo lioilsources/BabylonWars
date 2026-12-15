@@ -328,9 +328,10 @@ async function boot(): Promise<void> {
       if (!code) { konsole.say(t('net.badCode')); return; }
       setRoomParam(code);
     },
-    fight: () => net.startFight(),
-    siege: () => net.startSiege(),
-    ctf: () => net.startCtf(),
+    fight: (bots) => startMatch('fight', bots),
+    siege: (bots) => startMatch('siege', bots),
+    ctf: (bots) => startMatch('ctf', bots),
+    rematch: () => net.rematch(),
     drop: () => net.dropFlag(),
     setBridge: (url) => {
       if (url !== null) { settings.bridgeUrl = url; save(); chat.connect(url); }
@@ -441,6 +442,7 @@ async function boot(): Promise<void> {
     },
     hitConfirmed: () => { hitT = 0.12; audio.play('dw_impact_crash', 0.25, 0.2); },
     fightOver: (score, rows, game, win, best) => fightHud.over(score, rows, game, win, best),
+    vote: (n, need) => fightHud.vote(n, need),
     flagEvent: (k, name, team, me, flag) => {
       // CTF: soupeř sebral naši vlajku → jiná hláška (je co honit)
       const mine = net.fight?.game?.mode === 'ctf' && flag !== 0 && flag === net.fighter?.team;
@@ -455,11 +457,16 @@ async function boot(): Promise<void> {
     },
   });
   const fightHud = new FightHud(hudRoot, net);
+  /** Zápas s boty místnosti; bez místnosti založí soukromou (hra proti botům i sám) */
+  const startMatch = (mode: 'fight' | 'siege' | 'ctf', bots = true): void => {
+    const code = net.start(mode, bots);
+    if (code) setRoomParam(code);
+  };
   // identita pro výsledky v D1: jednou od serveru, pak z localStorage
   if (net.configured) void identity(ROOMS_URL).then((id) => { net.ident = id; });
   net.setRole(settings.mode);
   /** tlačítko a d-pad →: bez zápasu ho založí, při zápasu ukáže tabulku */
-  const fightButton = (): void => { if (net.fight) fightHud.toggleBoard(); else net.startFight(); };
+  const fightButton = (): void => { if (net.fight) fightHud.toggleBoard(); else startMatch('fight'); };
   document.getElementById('b-fight')!.classList.toggle('hidden', !net.configured);
   document.getElementById('b-siege')!.classList.toggle('hidden', !net.configured);
   document.getElementById('b-ctf')!.classList.toggle('hidden', !net.configured);
@@ -697,8 +704,8 @@ async function boot(): Promise<void> {
   if (touch) input.devices.push(touch);
   for (const [id, fn] of [['b-console', openConsole], ['b-mode', toggleMode], ['b-weapon', cycleWeapon], ['b-map', () => map.toggle()],
     ['b-settings', openPanel], ['b-respawn', respawnHome], ['b-invite', openInvite], ['b-says', toggleSays], ['b-fight', fightButton],
-    ['b-siege', () => { if (net.fight) fightHud.toggleBoard(); else net.startSiege(); }],
-    ['b-ctf', () => { if (net.fight) fightHud.toggleBoard(); else net.startCtf(); }], ['b-drop', () => net.dropFlag()]] as const) {
+    ['b-siege', () => { if (net.fight) fightHud.toggleBoard(); else startMatch('siege'); }],
+    ['b-ctf', () => { if (net.fight) fightHud.toggleBoard(); else startMatch('ctf'); }], ['b-drop', () => net.dropFlag()]] as const) {
     const b = document.getElementById(id)!;
     b.addEventListener('click', (e) => { e.stopPropagation(); b.blur(); fn(); });
   }

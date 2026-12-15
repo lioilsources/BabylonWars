@@ -11,16 +11,21 @@
 // jiný tým, cíl není chráněný po spawnu ani ve výkrutu, vzdálenost podle
 // posledních stavů a kadence. Sestřelený se vrátí v nejbližší vlně.
 // Stav zápasu žije jen v paměti (hibernace ho zahodí; při hře se nespí).
+// Boti (M7): doplní týmy zápasu (room-bots.ts); jsou v `players` jako hráči bez
+// spojení (id od BOTS.ID0), krok dělá tick() (Worker po BOTS.TICK_MS). Odveta:
+// po konci zápasu hlasy hráčů, většina → stejný mód a týmy.
 import {
-  bodyPos, decodeClient, decodeState, encodeEdits, FLAG_IFRAME, encodeMobs, hullOf, MODES, encodeSnap, logEntry, MSG_EDIT, MSG_STATE, newNetState, stateBody,
+  bodyPos, decodeClient, decodeState, encodeEdits, encodeState, FLAG_DEAD, FLAG_DRILL, FLAG_FIRE, FLAG_IFRAME, encodeMobs, hullOf, MODES, encodeSnap, logEntry, MSG_EDIT, MSG_STATE, newNetState, stateBody,
   type InEdit, type SnapEntry,
 } from './codec';
 import {
   cleanName, NET, PROTO, PTS, type BestRoles, type TowerInfo, type ClientMsg, type FightInfo, type FighterInfo, type FlagEvent, type FlagGame, type FlagInfo, type FlagMode, type ServerMsg,
 } from './protocol';
 import { pickArena } from '../sim/arena';
+import { qlookRotation } from '../sim/math';
 import { BUILD, buildRule } from '../sim/build';
 import { plateCells, sphereCells } from '../voxel/armor';
+import { BOTS, BotTerrain, cellKey, lineup, RoomBot, type BotShip, type BotWorld } from './room-bots';
 import { decayOp, EDIT_Q, isOrdered, OP_DEGRADE, OP_PLATE, OP_REPAIR, opSize, readOp, writeOp, type EditOp } from './edits';
 
 /** role (index do MODES): stavitel staví a opravuje, ženista vrtá pancíř */
@@ -53,8 +58,11 @@ interface Game extends Omit<FlagGame, 'flags' | 'towers'> {
   flags: Flag[]; hold: number; plates: [number, number]; decay: number; towers: [TowerInfo | null, TowerInfo | null]; breached: [boolean, boolean];
 }
 
-/** armor = pancíř postavený v zápase („x,y,z“ → buňka); místnost ho počítá stejně jako klienti */
-interface Fight { at: number; end: number; score: [number, number]; f: Map<number, Fighter>; game?: Game; started: number; armor: Map<string, ArmorCell> }
+/**
+ * armor = pancíř postavený v zápase (cellKey → buňka); místnost ho počítá stejně jako klienti.
+ * bots = týmy doplňují boti (do BOTS.TEAM lodí); mode = jak zápas začal (odveta)
+ */
+interface Fight { at: number; end: number; score: [number, number]; f: Map<number, Fighter>; game?: Game; started: number; armor: Map<number, ArmorCell>; bots: boolean; mode: FlagMode | null }
 
 /** Výsledek zápasu pro D1 (zapisuje lobby; identitu ověří podle tokenu) */
 export interface MatchResult {
@@ -76,10 +84,14 @@ export interface RoomIO {
   close(id: number, code: number, reason: string): void;
   /** konec zápasu (Worker ho předá lobby k zápisu do D1) */
   result?(r: MatchResult): void;
+  /** divák bez spojení (headless simulace botů): stav zápasu a konec */
+  spectate?(m: ServerMsg): void;
 }
 
 interface Player {
   id: number; name: string; hello: boolean;
+  /** bot místnosti (null = hráč se spojením) */
+  bot: RoomBot | null;
   body: Uint8Array | null;
   /** čas posledního stavu (hodiny místnosti, od odesílatele, ohlídaný) */
   t: number;
@@ -122,6 +134,13 @@ export class RoomCore {
   pub = false;
   private fight: Fight | null = null;
   private lastFight = -Infinity;
+  /** odveta: poslední zápas (mód, boti, týmy hráčů) a kdo pro ni hlasoval */
+  private last: { mode: FlagMode | null; bots: boolean; teams: Map<number, 1 | 2> } | null = null;
+  private votes = new Set<number>();
+  /** boti: terén (podle seedu), poslední krok, pořadí jejich úprav */
+  private terrain: BotTerrain | null = null;
+  private lastTick = 0;
+  private botCid = 0;
   private pa = { x: 0, y: 0, z: 0 };
   private pb = { x: 0, y: 0, z: 0 };
 
@@ -151,7 +170,7 @@ export class RoomCore {
 
   private blank(id: number, name: string, hello: boolean): Player {
     const now = this.now();
-    return { id, name, hello, body: null, t: -Infinity, tokens: NET.STATE_BURST, refill: now, etokens: NET.EDIT_BURST, erefill: now, active: now, said: -Infinity, role: 1, pid: '', tok: '' };
+    return { id, name, hello, bot: null, body: null, t: -Infinity, tokens: NET.STATE_BURST, refill: now, etokens: NET.EDIT_BURST, erefill: now, active: now, said: -Infinity, role: 1, pid: '', tok: '' };
   }
 
   attachment(id: number): PlayerAttachment | null {
@@ -160,7 +179,7 @@ export class RoomCore {
   }
 
   /** Počet přihlášených hráčů */
-  get count(): number { let n = 0; for (const p of this.players.values()) if (p.hello) n++; return n; }
+  get count(): number { let n = 0; for (const p of this.players.values()) if (p.hello && !p.bot) n++; return n; }
 
   message(id: number, data: string | ArrayBuffer): void {
     const p = this.players.get(id);
@@ -181,7 +200,7 @@ export class RoomCore {
   /** Správce monster: nejdéle připojený hráč */
   get manager(): number {
     let m = 0;
-    for (const p of this.players.values()) if (p.hello && (m === 0 || p.id < m)) m = p.id;
+    for (const p of this.players.values()) if (p.hello && !p.bot && (m === 0 || p.id < m)) m = p.id;
     return m;
   }
 
@@ -209,7 +228,7 @@ export class RoomCore {
     if (this.fight?.game) this.heal(p);
     if (mobs && p.id === this.manager) {
       const buf = encodeMobs(t, mobs);
-      for (const o of this.players.values()) if (o.hello && o.id !== p.id) this.io.send(o.id, buf);
+      for (const o of this.players.values()) if (o.hello && o.id !== p.id) this.tx(o.id, buf);
     }
   }
 
@@ -230,7 +249,7 @@ export class RoomCore {
     const f = this.fight;
     if (f && now >= f.end) this.finishFight(f);
     for (const p of [...this.players.values()]) {
-      if (!p.hello || now - p.active <= NET.IDLE_KICK_MS) continue;
+      if (!p.hello || p.bot || now - p.active <= NET.IDLE_KICK_MS) continue;
       this.send(p.id, { t: 'error', code: 'idle' });
       this.close(p.id);
       this.io.close(p.id, 4001, 'idle');
@@ -244,7 +263,15 @@ export class RoomCore {
     this.players.delete(id);
     this.fight?.f.delete(id);
     if (p.hello) this.broadcast({ t: 'leave', id }, id);
+    if (p.bot) return;
+    this.votes.delete(id);
     this.save(true);
+    const f = this.fight;
+    if (f?.bots && p.hello) {
+      // poslední hráč odešel: boti sami nehrají (zápas zmizí bez výsledku); jinak místo po hráči doplní bot
+      if (!this.count) { this.fight = null; this.lastFight = this.now(); this.removeBots(); }
+      else { this.fillBots(f); this.sendFight(); }
+    }
   }
 
   /** Úpravy od hráče: do logu (do stropu a podle žetonů) a všem včetně autora */
@@ -264,7 +291,7 @@ export class RoomCore {
     }
     if (!accepted.length) return;
     const buf = encodeEdits(first, accepted);
-    for (const o of this.players.values()) if (o.hello) this.io.send(o.id, buf);
+    for (const o of this.players.values()) if (o.hello) this.tx(o.id, buf);
   }
 
   /** Úprava od místnosti (rozpad pancíře): autor 0, mimo žetony */
@@ -275,7 +302,7 @@ export class RoomCore {
     const entry = logEntry(0, 0, bytes);
     this.log.push(entry);
     const buf = encodeEdits(this.log.length, [entry]);
-    for (const o of this.players.values()) if (o.hello) this.io.send(o.id, buf);
+    for (const o of this.players.values()) if (o.hello) this.tx(o.id, buf);
   }
 
   /** Všechen pancíř o `levels` úrovní slabší (u klientů i v mapě zápasu) */
@@ -302,8 +329,8 @@ export class RoomCore {
     const reach = Math.hypot(px - this.pa.x, py - this.pa.y, pz - this.pa.z);
     if (op.kind === OP_DEGRADE) {
       if (x.role !== ROLE_SPACE || reach > NET.HIT_RANGE) return false;
-      const cells: [string, ArmorCell][] = [];
-      sphereCells(px, py, pz, op.r / EDIT_Q, (cx, cy, cz) => { const k = `${cx},${cy},${cz}`, c = f.armor.get(k); if (c) cells.push([k, c]); });
+      const cells: [number, ArmorCell][] = [];
+      sphereCells(px, py, pz, op.r / EDIT_Q, (cx, cy, cz) => { const k = cellKey(cx, cy, cz), c = f.armor.get(k); if (c) cells.push([k, c]); });
       // vlastní pancíř se nerozbíjí (zazdění, sabotáž)
       if (cells.length && cells.every(([, c]) => c.team === x.team)) return false;
       const owners = new Set<number>();
@@ -337,7 +364,7 @@ export class RoomCore {
       const i = x.team - 1;
       if (x.mag < 1 || g.plates[i] >= BUILD.TEAM_CAP || buildRule(g.arena, x.team, px, py, pz)) return false;
       const c = plateCells(Math.round(px), Math.round(py), Math.round(pz), op.r - 1);
-      for (let j = 0; j < c.length; j += 3) f.armor.set(`${c[j]},${c[j + 1]},${c[j + 2]}`, { l: 3, team: x.team, by: x.id });
+      for (let j = 0; j < c.length; j += 3) f.armor.set(cellKey(c[j], c[j + 1], c[j + 2]), { l: 3, team: x.team, by: x.id });
       x.mag -= 1;
       g.plates[i]++;
       return true;
@@ -345,7 +372,7 @@ export class RoomCore {
     if (x.mag < BUILD.REPAIR_COST) return false;
     let gain = 0;
     sphereCells(px, py, pz, op.r / EDIT_Q, (cx, cy, cz) => {
-      const c = f.armor.get(`${cx},${cy},${cz}`);
+      const c = f.armor.get(cellKey(cx, cy, cz));
       if (c && c.l < 3) { gain += 3 - c.l; c.l = 3; }
     });
     if (!gain) return false;
@@ -375,7 +402,7 @@ export class RoomCore {
   /** Přehraje log od `since` (dohánění po výpadku nebo pozdní příchod) */
   private replay(id: number, since: number): void {
     for (let i = since; i < this.log.length; i += NET.EDIT_REPLAY)
-      this.io.send(id, encodeEdits(i + 1, this.log.slice(i, i + NET.EDIT_REPLAY)));
+      this.tx(id, encodeEdits(i + 1, this.log.slice(i, i + NET.EDIT_REPLAY)));
   }
 
   private control(p: Player, raw: string): void {
@@ -391,9 +418,10 @@ export class RoomCore {
     }
     if (m?.t === 'here' && p.hello) { p.active = this.now(); return; }
     if ((m?.t === 'say' || m?.t === 'mark') && p.hello) { this.signal(p, m); return; }
-    if (m?.t === 'fight' && p.hello) { this.startFight(null); return; }
-    if (m?.t === 'siege' && p.hello) { this.startFight('siege'); return; }
-    if (m?.t === 'ctf' && p.hello) { this.startFight('ctf'); return; }
+    if (m?.t === 'fight' && p.hello) { this.startFight(null, m.bots === true); return; }
+    if (m?.t === 'siege' && p.hello) { this.startFight('siege', m.bots === true); return; }
+    if (m?.t === 'ctf' && p.hello) { this.startFight('ctf', m.bots === true); return; }
+    if (m?.t === 'rematch' && p.hello) { this.vote(p); return; }
     if (m?.t === 'drop' && p.hello) { if (this.live(p.id)) this.flagDrop(p.id, true); return; }
     if (m?.t === 'hit' && p.hello) { this.hit(p, m.id, m.w); return; }
     if (m?.t === 'tower' && p.hello) { this.tower(p, m.x, m.y, m.z); return; }
@@ -419,25 +447,34 @@ export class RoomCore {
     this.replay(p.id, since);
     this.broadcast({ t: 'join', id: p.id, name: p.name }, p.id);
     if (this.fight) {
-      // příchozí do menšího týmu, hned do hry (s ochranou po spawnu)
-      const f = this.fight, team = this.smaller(f), g = f.game;
-      this.enlist(f, p.id, team, Math.max(this.now(), g ? (team === g.def ? g.start : g.play) : f.at));
+      // příchozí do menšího týmu (nebo místo bota), hned do hry (s ochranou po spawnu)
+      const f = this.fight;
+      let team = this.smaller(f);
+      const b = this.botToReplace(f);
+      if (b) { team = b.team; this.removeBot(b.id); }
+      this.enlist(f, p.id, team, Math.max(this.now(), this.backOf(f, team)));
       this.sendFight();
     }
   }
 
-  /** Přestřelka / Obléhání / CTF: začne za FIGHT_DELAY, týmy střídavě podle pořadí příchodu */
-  private startFight(mode: FlagMode | null): void {
+  /**
+   * Přestřelka / Obléhání / CTF: začne za FIGHT_DELAY, týmy střídavě podle pořadí
+   * příchodu (odveta: týmy z minula, noví do menšího); bots = prázdná místa doplní boti.
+   * Veřejné kvůli headless simulaci (scripts/bot-siege.ts); hráči začínají zprávou.
+   */
+  startFight(mode: FlagMode | null, bots = false, teams?: ReadonlyMap<number, 1 | 2>): void {
     const now = this.now();
-    if (this.fight || now - this.lastFight < NET.FIGHT_COOLDOWN) return;
+    if (this.fight || (!teams && now - this.lastFight < NET.FIGHT_COOLDOWN)) return;
+    this.votes.clear();
     const at = now + NET.FIGHT_DELAY;
     // Obléhání a CTF: horní mez konce (s prodloužením); skončí v finishFight
     const len = mode === 'siege' ? 2 * (NET.SIEGE_PREP_MS + NET.SIEGE_ROUND_MS) + NET.SIEGE_SWAP_MS
       : mode === 'ctf' ? NET.CTF_MS + NET.OT_MS : NET.FIGHT_MS;
-    const f: Fight = { at, end: at + len, score: [0, 0], f: new Map(), started: now, armor: new Map() };
+    const f: Fight = { at, end: at + len, score: [0, 0], f: new Map(), started: now, armor: new Map(), bots, mode };
     let i = 0;
-    for (const o of [...this.players.values()].filter((q) => q.hello).sort((a, b) => a.id - b.id))
-      this.enlist(f, o.id, (i++ % 2 + 1) as 1 | 2, at);
+    const humans = [...this.players.values()].filter((q) => q.hello && !q.bot).sort((a, b) => a.id - b.id);
+    for (const o of humans) if (teams?.has(o.id)) this.enlist(f, o.id, teams.get(o.id)!, at);
+    for (const o of humans) if (!teams?.has(o.id)) this.enlist(f, o.id, teams ? this.smaller(f) : (i++ % 2 + 1) as 1 | 2, at);
     if (mode) {
       const arena = pickArena(this.seed ?? 0);
       const flag = (team: 1 | 2): Flag => ({ team, s: 0, by: 0, ...arena.spot[team - 1], until: 0, nopick: 0, nopickUntil: 0, carriers: new Set(), passBy: 0, passAt: 0 });
@@ -448,6 +485,7 @@ export class RoomCore {
       };
       if (mode === 'siege') this.newRound(f, 0, at);
     }
+    this.fillBots(f);
     this.fight = f;
     // zápas o vlajku začíná bez pancíře (zbytky z minula zmizí)
     if (mode) this.decayArmor(3);
@@ -495,23 +533,29 @@ export class RoomCore {
     this.fight = null;
     const now = this.now();
     this.lastFight = now;
+    // odveta: stejný mód, boti a týmy hráčů
+    this.last = { mode: f.mode, bots: f.bots, teams: new Map([...f.f.values()].filter((x) => !this.players.get(x.id)?.bot).map((x) => [x.id, x.team])) };
+    this.votes.clear();
     const g = f.game, players = this.fighters(f);
     const best: BestRoles = [0, 0, 0];
     for (const r of [0, 1, 2] as const) {
       let top = 0;
       for (const x of f.f.values()) if (x.role === r && x.pts > top) { top = x.pts; best[r] = x.id; }
     }
-    const end = JSON.stringify({ t: 'end', score: f.score, players, game: g && this.gameInfo(g), win: g && gameWinner(g), best } satisfies ServerMsg);
-    for (const o of this.players.values()) if (o.hello) this.io.send(o.id, end);
+    const endMsg: ServerMsg = { t: 'end', score: f.score, players, game: g && this.gameInfo(g), win: g && gameWinner(g), best };
+    this.io.spectate?.(endMsg);
+    const end = JSON.stringify(endMsg);
+    for (const o of this.players.values()) if (o.hello) this.tx(o.id, end);
+    this.removeBots();
     if (!this.io.result) return;
     const rows: MatchResult['rows'] = [];
     for (const x of f.f.values()) {
       const p = this.players.get(x.id);
-      if (p?.pid) rows.push({ pid: p.pid, tok: p.tok, nick: p.name, team: x.team, role: x.role, pts: x.pts, caps: x.caps, kills: x.kills });
+      if (p?.pid && !p.bot) rows.push({ pid: p.pid, tok: p.tok, nick: p.name, team: x.team, role: x.role, pts: x.pts, caps: x.caps, kills: x.kills });
     }
     if (rows.length) this.io.result({
       mode: g?.mode ?? 'fight', seed: this.seed ?? 0, started: f.started, duration: Math.round((now - f.started) / 1000),
-      score: g ? [...g.caps] : [...f.score], players: f.f.size, rows,
+      score: g ? [...g.caps] : [...f.score], players: [...f.f.keys()].filter((id) => id < BOTS.ID0).length, rows,
     });
   }
 
@@ -630,6 +674,181 @@ export class RoomCore {
     });
   }
 
+  /** Kdy se tým vrací do hry (Obléhání: obránci od začátku kola, útočníci po přípravě) */
+  private backOf(f: Fight, team: 1 | 2): number {
+    const g = f.game;
+    return g ? (team === g.def ? g.start : g.play) : f.at;
+  }
+
+  /** Boti doplní oba týmy do BOTS.TEAM lodí (víc hráčů → víc míst) */
+  private fillBots(f: Fight): void {
+    if (!f.bots) return;
+    const size = Math.max(BOTS.TEAM, Math.ceil(this.count / 2));
+    for (const team of [1, 2] as const) {
+      let n = 0;
+      for (const x of f.f.values()) if (x.team === team) n++;
+      for (; n < size; n++) {
+        let id = BOTS.ID0;
+        while (this.players.has(id)) id++;
+        const name = `Bot ${BOTS.NAMES[(id - BOTS.ID0) % BOTS.NAMES.length]}`;
+        const p = this.blank(id, name, true);
+        p.bot = new RoomBot(id, name, team, this.rand);
+        this.players.set(id, p);
+        f.f.set(id, { team } as Fighter);    // místo v týmu kvůli rolím; enlist ho hned přepíše
+        this.assignRoles(f);
+        this.enlist(f, id, team, this.backOf(f, team));
+        this.broadcast({ t: 'join', id, name, bot: true }, id);
+      }
+    }
+  }
+
+  /**
+   * Role botů: sestava týmu podle úlohy (lineup) bez rolí, které mají hráči;
+   * boti podle id berou zbylá místa. Platí od dalšího návratu do hry (jako u hráčů).
+   */
+  private assignRoles(f: Fight): void {
+    const g = f.game;
+    for (const team of [1, 2] as const) {
+      const need = lineup(g?.mode ?? 'fight', g?.mode === 'siege' && g.def !== team);
+      const bots: Player[] = [];
+      for (const x of f.f.values()) {
+        if (x.team !== team) continue;
+        const p = this.players.get(x.id);
+        if (!p) continue;
+        if (p.bot) { bots.push(p); continue; }
+        const i = need.indexOf(x.role);
+        if (i >= 0) need.splice(i, 1);
+      }
+      bots.sort((a, b) => a.id - b.id).forEach((p, i) => { p.role = need[i] ?? 1; });
+    }
+  }
+
+  /** Pozdní příchozí vezme místo botovi z týmu s víc boty (ne nosiči vlajky, radši sestřelenému) */
+  private botToReplace(f: Fight): Fighter | null {
+    const bots = [...f.f.values()].filter((x) => this.players.get(x.id)?.bot);
+    if (!bots.length) return null;
+    const per = (t: number): number => bots.filter((x) => x.team === t).length;
+    const team = per(1) === per(2) ? this.smaller(f) : per(1) > per(2) ? 1 : 2;
+    const carry = (id: number): boolean => !!f.game?.flags.some((o) => o.s === 1 && o.by === id);
+    const list = bots.filter((x) => x.team === team && !carry(x.id)).sort((a, b) => (b.back ? 1 : 0) - (a.back ? 1 : 0) || b.id - a.id);
+    return list[0] ?? null;
+  }
+
+  private removeBot(id: number): void { if (this.players.get(id)?.bot) this.close(id); }
+
+  private removeBots(): void {
+    for (const p of [...this.players.values()]) if (p.bot) this.close(p.id);
+  }
+
+  /** Hlas pro odvetu; nadpoloviční většina hráčů → stejný mód a týmy hned (bez čekání na cooldown) */
+  private vote(p: Player): void {
+    if (this.fight || !this.last) return;
+    this.votes.add(p.id);
+    const need = Math.floor(this.count / 2) + 1;
+    const s = JSON.stringify({ t: 'vote', n: this.votes.size, need } satisfies ServerMsg);
+    for (const o of this.players.values()) if (o.hello) this.tx(o.id, s);
+    if (this.votes.size >= need) this.startFight(this.last.mode, this.last.bots, this.last.teams);
+  }
+
+  /** Běží boti (Worker kvůli nim tiká, i když hráči nic neposílají) */
+  get ticking(): boolean {
+    for (const p of this.players.values()) if (p.bot) return true;
+    return false;
+  }
+
+  /** Krok místnosti s boty (Worker po BOTS.TICK_MS, headless simulace s falešnými hodinami) */
+  tick(): void {
+    this.sweep();
+    const f = this.fight, now = this.now();
+    const dt = Math.min(0.25, Math.max(0, (now - this.lastTick) / 1000));
+    this.lastTick = now;
+    if (!f || !f.bots || dt <= 0) return;
+    if (this.terrain?.seed !== (this.seed ?? 0)) this.terrain = new BotTerrain(this.seed ?? 0);
+    this.assignRoles(f);
+    const w = this.botWorld(f, now);
+    const acts = {
+      shoot: (by: number, target: number): void => { const p = this.players.get(by); if (p) this.hit(p, target, 0); },
+      drop: (by: number): void => { if (this.live(by)) this.flagDrop(by, true); },
+      edit: (by: number, op: EditOp): void => {
+        const p = this.players.get(by);
+        if (!p) return;
+        const bytes = new Uint8Array(opSize(op));
+        writeOp(new DataView(bytes.buffer), 0, op);
+        this.edit(p, [{ cid: ++this.botCid, op: bytes }]);
+      },
+    };
+    const entries: SnapEntry[] = [];
+    const bots = [...this.players.values()].filter((p) => p.bot);
+    for (const p of bots) {
+      if (this.fight !== f) return;               // donesená vlajka ukončila zápas
+      const bot = p.bot!, x = f.f.get(p.id);
+      if (!x || !this.players.has(p.id)) continue;
+      const alive = !!this.live(p.id);
+      if (alive && !bot.alive) {
+        const mates = [...f.f.values()].filter((o) => o.team === x.team).map((o) => o.id).sort((a, b) => a - b);
+        bot.team = x.team;
+        bot.spawn(w, Math.max(0, mates.indexOf(p.id)), this.seed ?? 0);
+        p.body = null;
+      }
+      bot.alive = alive;
+      bot.team = x.team;
+      bot.role = x.role;
+      if (alive) bot.step(w, this.terrain, acts, dt);
+      if (this.fight !== f) return;
+      const body = this.botBody(bot, x);
+      const had = p.body !== null;
+      if (had) bodyPos(p.body!, this.pa);
+      p.body = body;
+      p.t = now;
+      p.active = now;
+      if (had && alive && f.game) this.flagStep(p);
+      if (this.fight !== f) return;
+      if (alive && f.game) this.heal(p);
+      entries.push({ id: p.id, t: now, body });
+    }
+    if (!entries.length) return;
+    const buf = encodeSnap(now, entries);
+    for (const o of this.players.values()) if (o.hello) this.tx(o.id, buf);
+  }
+
+  /** Co boti vědí o zápase (lodě z posledních stavů) */
+  private botWorld(f: Fight, now: number): BotWorld {
+    const g = f.game, ships: BotShip[] = [];
+    for (const x of f.f.values()) {
+      const p = this.players.get(x.id);
+      if (!p) continue;
+      const alive = !!this.live(x.id);
+      if (p.bot) { ships.push({ id: x.id, team: x.team, alive, protect: x.protect, role: x.role, pos: p.bot.pos, vel: p.bot.vel }); continue; }
+      if (!p.body) continue;
+      const dv = new DataView(p.body.buffer, p.body.byteOffset, p.body.byteLength);
+      ships.push({
+        id: x.id, team: x.team, alive: alive && !(dv.getUint8(33) & FLAG_DEAD), protect: x.protect, role: x.role,
+        pos: { x: dv.getFloat32(0, true), y: dv.getFloat32(4, true), z: dv.getFloat32(8, true) },
+        vel: { x: dv.getFloat32(12, true), y: dv.getFloat32(16, true), z: dv.getFloat32(20, true) },
+      });
+    }
+    return {
+      now, mode: g?.mode ?? 'fight', arena: g?.arena ?? null, def: g?.def ?? 0, start: g?.start ?? f.at, play: g?.play ?? f.at, rend: g?.rend ?? f.end, ot: g?.ot ?? false,
+      flags: g?.flags ?? [], ships, armor: f.armor,
+      mag: (id) => { const x = f.f.get(id); return x ? Math.min(BUILD.MAG, x.mag + (now - x.magAt) / BUILD.REFILL_MS) : 0; },
+    };
+  }
+
+  private botState = newNetState();
+  private botUp = { x: 0, y: 1, z: 0 };
+
+  /** Tělo stavu bota (stejný formát jako od klienta) */
+  private botBody(b: RoomBot, x: Fighter): Uint8Array {
+    const s = this.botState;
+    s.pos.x = b.pos.x; s.pos.y = b.pos.y; s.pos.z = b.pos.z;
+    s.vel.x = b.vel.x; s.vel.y = b.vel.y; s.vel.z = b.vel.z;
+    qlookRotation(s.att, b.fwd, this.botUp);
+    s.mode = x.role;
+    s.flags = (b.alive ? 0 : FLAG_DEAD) | (b.fire === 1 ? FLAG_FIRE : b.fire === 2 ? FLAG_DRILL : 0);
+    s.hp = x.hp;
+    return stateBody(encodeState(s, 0));
+  }
+
   private smaller(f: Fight): 1 | 2 {
     let a = 0, b = 0;
     for (const x of f.f.values()) if (x.team === 1) a++; else b++;
@@ -643,8 +862,10 @@ export class RoomCore {
   private sendFight(ev?: FlagEvent): void {
     const f = this.fight;
     const info: FightInfo | null = f ? { at: f.at, end: f.end, score: f.score, players: this.fighters(f), game: f.game && this.gameInfo(f.game) } : null;
-    const s = JSON.stringify({ t: 'fight', fight: info, ev } satisfies ServerMsg);
-    for (const o of this.players.values()) if (o.hello) this.io.send(o.id, s);
+    const msg: ServerMsg = { t: 'fight', fight: info, ev };
+    this.io.spectate?.(msg);
+    const s = JSON.stringify(msg);
+    for (const o of this.players.values()) if (o.hello) this.tx(o.id, s);
   }
 
   /** Sestřelený se vrátil (nastala jeho vlna): plný trup, ochrana */
@@ -745,7 +966,7 @@ export class RoomCore {
       s.pts += PTS.HEAL * (Math.floor((s.healed + add) / 10) - Math.floor(s.healed / 10));
       s.healed += add;
       const m = JSON.stringify({ t: 'hp', id: o.id, hp: o.hp, by: 0 } satisfies ServerMsg);
-      for (const q of this.players.values()) if (q.hello) this.io.send(q.id, m);
+      for (const q of this.players.values()) if (q.hello) this.tx(q.id, m);
     }
   }
 
@@ -761,7 +982,7 @@ export class RoomCore {
     t.hp = Math.max(0, t.hp - d);
     if (by) t.dmg.set(by.id, now);
     const s = JSON.stringify({ t: 'hp', id: t.id, hp: t.hp, by: by?.id ?? 0 } satisfies ServerMsg);
-    for (const o of this.players.values()) if (o.hello) this.io.send(o.id, s);
+    for (const o of this.players.values()) if (o.hello) this.tx(o.id, s);
     if (t.hp > 0) return;
     const g = f.game, carrier = !!g?.flags.some((o) => o.s === 1 && o.by === t.id);
     if (by) {
@@ -781,7 +1002,7 @@ export class RoomCore {
     // nejbližší vlna, nejdřív WAVE_MIN_MS po sestřelu
     t.back = f.at + Math.ceil((now + NET.WAVE_MIN_MS - f.at) / NET.WAVE_MS) * NET.WAVE_MS;
     const k = JSON.stringify({ t: 'kill', id: t.id, by: by?.id ?? 0, back: t.back, score: f.score } satisfies ServerMsg);
-    for (const o of this.players.values()) if (o.hello) this.io.send(o.id, k);
+    for (const o of this.players.values()) if (o.hello) this.tx(o.id, k);
   }
 
   /** Společný závod: start za RACE_DELAY všem; nejvýš jeden za RACE_COOLDOWN */
@@ -792,7 +1013,7 @@ export class RoomCore {
     if (Math.hypot(hx, hz) < 1e-3 || now - this.lastRace < NET.RACE_COOLDOWN) return;
     this.lastRace = now;
     const s = JSON.stringify({ t: 'race', from: p.id, at: now + NET.RACE_DELAY, start: { x, y, z, hx, hz, salt: Math.floor(salt) } } satisfies ServerMsg);
-    for (const o of this.players.values()) if (o.hello) this.io.send(o.id, s);
+    for (const o of this.players.values()) if (o.hello) this.tx(o.id, s);
   }
 
   /** Povel nebo značka ostatním; nejvýš jeden za SAY_GAP_MS (proti zahlcení) */
@@ -820,14 +1041,17 @@ export class RoomCore {
   private relay(from: Player): void {
     const entry: SnapEntry = { id: from.id, t: from.t, body: from.body! };
     const buf = encodeSnap(this.now(), [entry]);
-    for (const p of this.players.values()) if (p.hello && p.id !== from.id) this.io.send(p.id, buf);
+    for (const p of this.players.values()) if (p.hello && p.id !== from.id) this.tx(p.id, buf);
   }
 
-  private send(id: number, m: ServerMsg): void { this.io.send(id, JSON.stringify(m)); }
+  private send(id: number, m: ServerMsg): void { this.tx(id, JSON.stringify(m)); }
+
+  /** Zpráva hráči (botům se nic neposílá, nemají spojení) */
+  private tx(id: number, data: string | ArrayBuffer): void { if (id < BOTS.ID0) this.io.send(id, data); }
 
   private broadcast(m: ServerMsg, except: number): void {
     const s = JSON.stringify(m);
-    for (const p of this.players.values()) if (p.hello && p.id !== except) this.io.send(p.id, s);
+    for (const p of this.players.values()) if (p.hello && p.id !== except) this.tx(p.id, s);
   }
 }
 
