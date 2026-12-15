@@ -11,7 +11,7 @@ export const APP_SCHEME = 'doggiowars';
 /** Veřejná webová verze; sem vedou sdílené odkazy i z aplikace */
 export const PUBLIC_URL = 'https://lioilsources.github.io/BabylonWars/';
 /** Apple ID aplikace (App Store Connect → App Information, číslo); '' = ještě není v obchodě */
-export const APP_STORE_ID = '';
+export const APP_STORE_ID = '6845300426';
 /** Aplikace jsou v obchodech: web v mobilu nabídne „Otevřít v aplikaci“ */
 export const APPS_LIVE = false;
 const MARKETING_URL = 'https://olin.now/doggiowars';
