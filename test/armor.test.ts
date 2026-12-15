@@ -85,12 +85,14 @@ describe('pancíř: operace', () => {
 });
 
 describe('stavěč', () => {
-  it('míří na terén → plát před plochou, na pancíř → oprava, do prázdna nic', () => {
+  it('míří na terén → plát před plochou, na poškozený pancíř → oprava, na celý → další plát, do prázdna nic', () => {
     const w = new VoxelWorld(SEED);
     const y = surface(w, 0, 0);
     const aim = aimBuild(w.exact.nodeAt, 0, y + 8, 0, 0, -1, 0)!;
     expect(aim).toEqual({ kind: 'plate', x: 0, y, z: 0, axis: 1 });
     use(w, plateOp(aim.x, aim.y, aim.z, 1));
+    expect(aimBuild(w.exact.nodeAt, 0, y + 8, 0, 0, -1, 0)).toEqual({ kind: 'plate', x: 0, y: y + 1, z: 0, axis: 1 });
+    use(w, degradeOp(0, y, 0, BUILD.DEGRADE_R));
     expect(aimBuild(w.exact.nodeAt, 0, y + 8, 0, 0, -1, 0)).toMatchObject({ kind: 'repair' });
     expect(aimBuild(w.exact.nodeAt, 0, y + 40, 0, 0, -1, 0)).toBeNull();   // dál než 14 m
   });
@@ -100,10 +102,10 @@ describe('stavěč', () => {
     wp.setTools(['gun', 'build']);
     expect(wp.cycle()).toBe('build');
     wp.plates = 0;
-    for (let i = 0; i < 60; i++) { wp.step(1 / 60, () => false, ev); wp.trigger(true, s, 1 / 60, ev); }
-    expect(ev.filter((e) => e.type === 'build')).toHaveLength(3);         // 1 s / 0,35 s
+    for (let i = 0; i < 90; i++) { wp.step(1 / 60, () => false, ev); wp.trigger(true, s, 1 / 60, ev); }
+    expect(ev.filter((e) => e.type === 'build')).toHaveLength(Math.ceil(1.5 / BUILD.COOLDOWN));   // 1,5 s
     expect(ev.some((e) => e.type === 'shot')).toBe(false);
-    expect(wp.plates).toBeCloseTo(1000 / BUILD.REFILL_MS, 5);
+    expect(wp.plates).toBeCloseTo(1500 / BUILD.REFILL_MS, 5);
     wp.setTools(['gun']);
     expect(wp.weapon).toBe('gun');
   });
@@ -192,9 +194,10 @@ describe('pancíř v místnosti (Obléhání)', () => {
     net.run(300, step);
     expect(wb.edits.dump()).toEqual(wa.edits.dump());
     expect(wa.edits.armorCells()).toHaveLength(2 * 9 * 3);
-    // 30 zásahů do pancíře stavitele → 3 × ARMOR; 10 zničených plátů → 10 × PLATE_KILL
+    // 30 zásahů do pancíře stavitele → 3 × ARMOR; 10 zničených plátů → 10 × PLATE_KILL,
+    // k tomu jednou BREACH za první průraz pevnosti v kole
     expect(pts(a.id)).toBe(3 * PTS.ARMOR);
-    expect(pts(b.id)).toBe(10 * PTS.PLATE_KILL);
+    expect(pts(b.id)).toBe(10 * PTS.PLATE_KILL + PTS.BREACH);
     // oprava: stavitel obnoví poškozený plát 11 (úrovně 2 → 3), 9 úrovní = REPAIR
     b.edit(hitAt(11)); net.run(200, step);
     expect(lvl(wa, ...at(11))).toBe(2);

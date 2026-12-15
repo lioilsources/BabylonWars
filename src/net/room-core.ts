@@ -46,9 +46,12 @@ interface Flag extends FlagInfo { nopick: number; nopickUntil: number; carriers:
 
 /**
  * Zápas o vlajku v místnosti; hold = kdy se příště počítá výdrž obránců;
- * plates = postavené pláty týmů v kole; decay = příští rozpad pancíře v prodloužení
+ * plates = postavené pláty týmů v kole; decay = příští rozpad pancíře v prodloužení;
+ * breached = pevnost týmu 1 / 2 už v tomto kole prorazil soupeř (body jen za první průraz)
  */
-interface Game extends Omit<FlagGame, 'flags' | 'towers'> { flags: Flag[]; hold: number; plates: [number, number]; decay: number; towers: [TowerInfo | null, TowerInfo | null] }
+interface Game extends Omit<FlagGame, 'flags' | 'towers'> {
+  flags: Flag[]; hold: number; plates: [number, number]; decay: number; towers: [TowerInfo | null, TowerInfo | null]; breached: [boolean, boolean];
+}
 
 /** armor = pancíř postavený v zápase („x,y,z“ → buňka); místnost ho počítá stejně jako klienti */
 interface Fight { at: number; end: number; score: [number, number]; f: Map<number, Fighter>; game?: Game; started: number; armor: Map<string, ArmorCell> }
@@ -304,11 +307,20 @@ export class RoomCore {
       // vlastní pancíř se nerozbíjí (zazdění, sabotáž)
       if (cells.length && cells.every(([, c]) => c.team === x.team)) return false;
       const owners = new Set<number>();
+      let breach: 1 | 2 | 0 = 0;
       for (const [k, c] of cells) {
         if (c.team !== x.team) owners.add(c.by);
         if (--c.l > 0) continue;
         f.armor.delete(k);
-        if (c.team !== x.team && ++x.broken % 9 === 0) x.pts += PTS.PLATE_KILL;
+        if (c.team === x.team) continue;
+        if (++x.broken % 9 === 0) x.pts += PTS.PLATE_KILL;
+        if (!g.breached[c.team - 1]) breach = c.team;
+      }
+      // první otvor do pevnosti soupeře v kole (aréna nemá komnatu s vlajkou; plán §8)
+      if (breach) {
+        g.breached[breach - 1] = true;
+        x.pts += PTS.BREACH;
+        this.sendFight({ k: 'breach', id: p.id, f: breach });
       }
       for (const id of owners) {
         const o = f.f.get(id);
@@ -432,7 +444,7 @@ export class RoomCore {
       f.game = {
         mode, arena, round: 0, def: mode === 'siege' ? 1 : 0, start: at, play: at, rend: at + NET.CTF_MS,
         flags: mode === 'siege' ? [flag(1)] : [flag(1), flag(2)],
-        caps: [0, 0], best: [-1, -1], near: [-1, -1], ot: false, hold: at + NET.HOLD_MS, plates: [0, 0], decay: 0, towers: [null, null],
+        caps: [0, 0], best: [-1, -1], near: [-1, -1], ot: false, hold: at + NET.HOLD_MS, plates: [0, 0], decay: 0, towers: [null, null], breached: [false, false],
       };
       if (mode === 'siege') this.newRound(f, 0, at);
     }
@@ -455,6 +467,7 @@ export class RoomCore {
     g.flags[0].team = g.def;
     this.flagHome(g.flags[0], g);
     g.plates = [0, 0];
+    g.breached = [false, false];
     // druhé kolo: strany se mění, pevnost obránců prvního kola zmizí
     if (round === 1) { f.armor.clear(); this.decayArmor(3); g.towers = [null, null]; }
     for (const x of f.f.values()) x.back = x.team === g.def ? g.start : g.play;

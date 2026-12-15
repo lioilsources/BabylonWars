@@ -8,7 +8,7 @@ import { WEAPON } from '../sim/weapons';
 import type { Arena } from '../sim/arena';
 
 /** Zvyš při každé nekompatibilní změně zpráv; starší klient dostane chybu `proto` */
-export const PROTO = 10;
+export const PROTO = 11;
 
 export const NET = {
   SEND_MS: 100,          // klient posílá stav 10× za sekundu
@@ -97,6 +97,7 @@ export const PTS = {
   PLATE_KILL: 4,     // zničený plát soupeře (za každých 9 rozbitých buněk)
   HEAL: 1,           // léčení: za každých 10 bodů trupu spoluhráče
   TOWER_KILL: 20,    // zničená radarová věž soupeře
+  BREACH: 25,        // první průraz pevnosti soupeře v kole (první rozbitá buňka jeho pancíře)
 } as const;
 
 /** Kód místnosti: 5 znaků bez zaměnitelných (0/O, 1/I/L) */
@@ -182,8 +183,11 @@ export interface FlagGame {
 /** Radarová věž: pata (x,y,z), trup a kdo ji postavil */
 export interface TowerInfo { x: number; y: number; z: number; hp: number; by: number }
 
-/** Událost vlajky pro hlášky (id = hráč, f = tým, jehož vlajka nebo věž to je; ot = začalo prodloužení) */
-export type FlagEvent = { k: 'take' | 'drop' | 'pass' | 'return' | 'cap' | 'round' | 'ot' | 'tower' | 'towerDown'; id: number; f?: 1 | 2 };
+/**
+ * Událost vlajky pro hlášky (id = hráč, f = tým, jehož vlajka, věž nebo pevnost to je;
+ * ot = začalo prodloužení; breach = první průraz pancíře soupeře v kole)
+ */
+export type FlagEvent = { k: 'take' | 'drop' | 'pass' | 'return' | 'cap' | 'round' | 'ot' | 'tower' | 'towerDown' | 'breach'; id: number; f?: 1 | 2 };
 
 /** Nejlepší hráč každé role (index do MODES: stavitel, běžec, ženista podle lodi); 0 = nikdo */
 export type BestRoles = [number, number, number];

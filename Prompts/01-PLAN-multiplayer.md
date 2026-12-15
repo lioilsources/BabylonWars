@@ -333,7 +333,7 @@ na voxel.
 - **Vrták** při zásahu pancíře neudělá tunel, jen sníží úroveň nodů do 1,5 m.
 - **Stavěč:** jedno stisknutí = plát 3×3×1 kolmo na pohled, přichycený
   k mřížce. Zásobník 12 plátů, +1 za 2,5 s. Stejným nástrojem se opravuje
-  (půl plátu).
+  (půl plátu) a na celý pancíř se přidává další plát (záplata přes díru).
 - **Pravidla stavby:** do 80 m od vlastní vlajky, ne blíž než 5 m k vlajce
   a 12 m ke spawnu, plát se musí dotýkat terénu nebo pancíře, dosah 14 m,
   nejvýš 400 plátů na tým. Brání to zazdění spoluhráčů i neviditelným zdem
@@ -399,7 +399,7 @@ jako dobrá minuta útočníka:
 | Pancíř: každých 10 zásahů vrtáku, které tvoje pláty pohltily | 5 (strop 150 za zápas) |
 | Oprava: 10 bodů trupu spoluhráče / 1 plát | 1 / 2 |
 | Zničený plát soupeře | 4 |
-| První průraz do komnaty s vlajkou | 25 |
+| První průraz pevnosti soupeře v kole (aréna nemá komnatu) | 25 |
 | Chycený zajíc | 30 |
 
 - Triky v PvP body nedávají (jinak se farmí mimo boj).
@@ -498,8 +498,16 @@ nástroje podle role, operace pancíře v logu (v pořadí logu i u autora),
 rozpad pancíře na začátku zápasu, ve druhém kole a v prodloužení, body
 za pancíř, opravy a zničené pláty (`docs/multiplayer.md`). Druhá část
 hotová taky: radar na dohled, radarová věž (zničitelná, 20 bodů), léčení
-spoluhráčů stavitelem, náhled stavby. Zbývá body za průraz (aréna nemá
-komnatu) a akceptace deseti zápasy.
+spoluhráčů stavitelem, náhled stavby. Třetí část hotová: body za první
+průraz pevnosti soupeře v kole (25, náhrada komnaty), záplata plátem na celý
+pancíř a měření §7.2 (`scripts/fortify-bench.ts`, `test/fortify.test.ts`,
+čísla v `docs/multiplayer.md`): dvě vrstvy prorazí ženista za 1,1–1,4
+nádrže (jedna vrstva za 1), díru zacelí stavitel s plným zásobníkem za 8–11 s,
+s prázdným za 16–28 s; jeden ženista proti staviteli neprorazí, dva většinou
+ano. Podle měření prodloužen cooldown stavěče 0,35 → 1 s (jinak obrana
+držela i proti dvěma).
+**Zbývá na hraní:** deset zkušebních zápasů Obléhání (stačí 2 na 2). Boti
+jen krouží a vlajku neznají, takže zápas s nimi akceptaci nenahradí.
 
 ### M7 — Aby nebylo prázdno (L, po částech)
 Boti, monstra s životy a útokem a mód Obrana ostrova, duchové a denní výzva,
