@@ -295,11 +295,88 @@ Plán: [`Prompts/01-PLAN-multiplayer.md`](../Prompts/01-PLAN-multiplayer.md). Ta
   stavby se nemění (dává ho zásobník, +1 plát za 2,5 s), jen dávka 12 plátů
   trvá 12 s místo 4 s. Stavitel v měření je dokonalý (vidí celou stěnu, nikdo
   na něj nestřílí), ve hře bude slabší.
-- **Co měření nepokrývá:** deset zápasů Obléhání. Boti (`src/sim/bot.ts`)
-  jen krouží kolem ostrova, vlajku nehledají a nestaví, a automat vlajky žije
-  v místnosti, ne v `Match`. Simulace zápasu by měřila mozek botů, ne
-  pravidla. Akceptaci „útočníci donesou vlajku aspoň ve 3 a nejvýš v 7 z 10“
-  je proto nutné ověřit hraním (stačí 2 na 2).
+- **Co měření nepokrývá:** deset zápasů Obléhání. Bot proti botům je
+  v M7 (níže, „Obléhání bot proti botům“): útočníci nedonesli ani jednou,
+  takže akceptaci „útočníci donesou vlajku aspoň ve 3 a nejvýš v 7 z 10“
+  je dál nutné ověřit hraním (stačí 2 na 2, `/siege nobots`).
+
+## Boti, odveta a hra proti botům (M7, část 1)
+
+- **Kde běží:** v místnosti (`RoomCore`, mozek v `src/net/room-bots.ts`), ne
+  u klienta. Vidí je všichni stejně, i pozdní příchozí, a nestojí žádnou
+  příchozí zprávu: stav botů místnost rozesílá 10× za sekundu jako snímek
+  (odchozí zprávy se neúčtují). Dokud v místnosti hrají boti, objekt tiká
+  `setInterval` po 100 ms (při zápasu nespí ani bez nich); bez botů žádný časovač.
+  Hráč v místnosti s boty posílá stav jako s lidmi (10 zpráv/s), rozpočet
+  z §2.2 se nemění: boti jsou „zdarma“, platí se jen za hráče.
+- **Doplnění týmů:** tlačítka Přestřelka, Obléhání a CTF a příkazy `/fight`,
+  `/siege`, `/ctf` zakládají zápas s boty (`bots: true` ve zprávě); `/siege
+  nobots` (stejně `fight`, `ctf`) bez nich. Boti doplní oba týmy do 3 lodí
+  (víc hráčů → víc míst, nejvýš polovina hráčů na tým). Pozdní příchozí
+  vezme místo botovi (z týmu s víc boty, ne nosiči vlajky), odchozího hráče
+  nahradí bot. Když odejde poslední hráč, zápas s boty zmizí bez výsledku.
+  Boti nejsou v `count` (lobby, strop 8 hráčů), nejsou správci monster,
+  nevyřazují se jako nečinní a nejdou do výsledků v D1 ani do počtu hráčů
+  zápasu pro žebříček. Id botů od 1000, jména „Bot Rex“ atd.
+- **Hra sám:** bez místnosti tlačítko zápasu založí soukromou místnost
+  (odkaz v adrese jako u pozvánky) a zápas pustí po připojení. První zápas
+  proti botům tedy nepotřebuje kamaráda, jen server místností.
+- **Role** podle úlohy týmu (`lineup`), bot bere místa, která nemají hráči
+  (platí od dalšího návratu do hry jako u hráčů):
+  - obránci Obléhání: stavitel, běžec, ženista; útočníci: dva ženisté a běžec;
+    CTF: ženista, stavitel, běžec; Přestřelka: stíhačky a 6DoF.
+  - **stavitel** staví krychli z plátů 5 buněk kolem vlastní vlajky (strana
+    k soupeři první, pak vrch, boky, zadní strana, nakonec druhá vrstva
+    na straně k soupeři; stěny dolů k terénu), pláty jen podle `buildRule`,
+    zásobník a cooldown jako hráč; chybějící pancíř nahradí plátem, poškozený
+    opraví. Léčí spoluhráče do 15 m (stejné pravidlo místnosti).
+  - **ženista** útočí: sraz 220 m před pevností (počká na živé spoluhráče,
+    nejdéle 15 s), pak vrtá stěnu k soupeři s rozptylem 2 m (nádrž a nabíjení
+    jako `Weapons`), ale jen když u vlajky je nejvýš jeden obránce nebo víc
+    útočníků než obránců; jinak střílí. Volnou cestou (díra, nedostavěná
+    strana) vletí pro vlajku, ven stejnou cestou (zavřenou si najde jinou nebo
+    provrtá) a venku přihraje vlajku stíhačce do 45 m.
+  - **běžec** (stíhačka) loví obránce u pevnosti, sbírá upuštěnou vlajku,
+    letí k nosiči (chytá přihrávku); do uzavřené pevnosti nevlétá.
+  - **obránci** krouží kolem vlajky, střílí útočníky do 160 m, honí nosiče
+    a dotekem vracejí upuštěnou vlajku.
+- **Zjednodušení** (místnost nemá voxelový svět): let je bod s rychlostí role
+  (`CLASSES`, s vlajkou `carry`, bez boostu) a omezenou rychlostí otáčení;
+  terén jen z profilu ostrovů (`islandColumnTop`, bez děr po palbě), přes
+  terén přelétá s výhledem dopředu. Pancíř zná z mapy pancíře zápasu:
+  neproletí ho (koule 2 m), pevnost obletí shora. Kanón: soupeř v kuželu
+  ±13° do 220 m, zásah s pravděpodobností 0,4 z blízka až 0,08 na hranici
+  (×0,6 proti lodi nad 30 m/s); pancíř mezi nimi střelu zastaví, terén ne.
+  Zásahy jdou stejnou kontrolou jako od hráčů (`hit`: dostřel, kadence,
+  ochrana po spawnu, výkrut). Kanón botů nekope krátery.
+- **Odveta:** po konci zápasu má tabulka tlačítko „Ještě jednou“ (a `/again`).
+  Místnost počítá hlasy (`vote`, n z potřeby) a při nadpoloviční většině
+  hráčů hned (bez 15s pauzy) pustí stejný mód, stejné týmy hráčů (noví
+  do menšího) a znovu boty, pokud byli. Tabulka vydrží 20 s, při hlasování déle.
+- **Protokol** 12 (`bots` ve `fight`/`siege`/`ctf`, `rematch`, `vote`, `bot` v `join`).
+
+### Obléhání bot proti botům (akceptace M6)
+
+`npx tsx scripts/bot-siege.ts [zápasů] [první seed]` odehraje Obléhání 3 na 3
+jen s boty v `RoomCore` s falešnými hodinami (zápas ~1 s CPU) a vypíše
+donesení, sebrání, průrazy a sestřely. Kouřový test je v `test/bots.test.ts`.
+
+Výsledek (seedy 1–10, 3 na 3): **útočníci nedonesli vlajku ani jednou
+(0 z 20 kol)**. Každé kolo stavitel postaví pevnost z desítek plátů, ženisté ji
+prorazí (průraz v 19 z 20 kol), vlajku seberou 0–5× za zápas, ale nosič
+(6DoF s vlajkou 22 m/s) padne do pár sekund, dřív než přihraje nebo doletí
+(700–1 000 m domů). Útočníci umírají 1,7–3× častěji než obránci: obránci mají
+spawn ~250 m od vlajky (útočníci ~1 000 m), léčení stavitele a kryt pancíře.
+Kontroly: bez střelby (zásah 0) útočníci donesou ve 4 z 8 kol, takže cesta
+pro vlajku a domů funguje; v CTF (stejní boti) padají body v 4 z 5 zápasů.
+
+**Co z toho plyne:** boti akceptaci M6 nenahrazují. Ukazují, že se stejně
+šikovnými hráči na obou stranách obrana Obléhání vyhrává přestřelku, ne že
+je pevnost neprorazitelná (průraz je skoro vždy). Jestli tomu tak je i mezi
+lidmi, musí ukázat hraní; kdyby ano, kandidáti na úpravu jsou spawn útočníků
+blíž, delší vlny obránců nebo slabší léčení, ne pancíř. Mozek botů je
+jednoduchý (žádný boost, uhýbání ani krytí za terénem), proto čísla ber jako
+odhad, ne měření pravidel.
 
 ## První nasazení (ruční kroky v účtu)
 

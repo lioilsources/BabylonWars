@@ -8,7 +8,7 @@ import { WEAPON } from '../sim/weapons';
 import type { Arena } from '../sim/arena';
 
 /** Zvyš při každé nekompatibilní změně zpráv; starší klient dostane chybu `proto` */
-export const PROTO = 11;
+export const PROTO = 12;
 
 export const NET = {
   SEND_MS: 100,          // klient posílá stav 10× za sekundu
@@ -136,16 +136,18 @@ export type ClientMsg =
   | { t: 'mark'; x: number; y: number; z: number }
   /** sám v místnosti: pohnul jsem se (stavy neposílám, není komu) */
   | { t: 'here' }
-  /** Přestřelka: založ zápas; zásah cizí lodi (w: 0 kanón, 1 vrták); vlastní poškození (náraz) */
-  | { t: 'fight' }
+  /** Přestřelka: založ zápas (bots = prázdná místa doplní boti místnosti); zásah cizí lodi (w: 0 kanón, 1 vrták); vlastní poškození (náraz) */
+  | { t: 'fight'; bots?: boolean }
   | { t: 'hit'; id: number; w: number }
   | { t: 'hurt'; d: number }
   /** role = režim lodi (index do codec.MODES); místnost ji použije při dalším návratu do hry */
   | { t: 'role'; m: number }
   /** Obléhání / CTF: založ zápas; nosič vlajku odhodí (přihrávka) */
-  | { t: 'siege' }
-  | { t: 'ctf' }
+  | { t: 'siege'; bots?: boolean }
+  | { t: 'ctf'; bots?: boolean }
   | { t: 'drop' }
+  /** po konci zápasu: hlas pro odvetu (stejný mód, stejné týmy) */
+  | { t: 'rematch' }
   /** stavitel staví radarovou věž svého týmu (pata věže); zásah věže týmu `team` (w jako u hit) */
   | { t: 'tower'; x: number; y: number; z: number }
   | { t: 'thit'; team: number; w: number };
@@ -197,7 +199,8 @@ export interface RaceStart { x: number; y: number; z: number; hx: number; hz: nu
 export type ServerMsg =
   /** edits = délka logu úprav; epoch se mění se světem (jiný seed → nový log) */
   | { t: 'welcome'; id: number; proto: number; seed: number; epoch: number; edits: number; players: { id: number; name: string }[] }
-  | { t: 'join'; id: number; name: string }
+  /** bot = bot místnosti (doplňuje tým, nemá spojení) */
+  | { t: 'join'; id: number; name: string; bot?: boolean }
   | { t: 'leave'; id: number }
   | { t: 'pong'; c: number; s: number }
   /** závod začne v čase místnosti `at`; všem včetně zakladatele */
@@ -213,6 +216,8 @@ export type ServerMsg =
   | { t: 'kill'; id: number; by: number; back: number; score: [number, number] }
   /** konec Přestřelky s konečným skóre */
   | { t: 'end'; score: [number, number]; players: FighterInfo[]; game?: FlagGame; win?: 0 | 1 | 2; best?: BestRoles }
+  /** odveta: kolik hráčů hlasovalo a kolik je potřeba (pak zápas hned začne) */
+  | { t: 'vote'; n: number; need: number }
   /** idle = vyřazen pro nečinnost (připojí se znovu, až se hráč pohne) */
   | { t: 'error'; code: 'proto' | 'full' | 'hello' | 'idle' };
 

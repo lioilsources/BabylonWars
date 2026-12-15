@@ -172,5 +172,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #2e3155; tou
 .flag span { color: #ffd75e; }
 .flag.own::before, .flag.own span { color: #8fd3ff; }
 #board .best { margin: 8px 0 0; font-size: 13px; color: #ffd75e; }
+#board .again { display: block; margin: 10px auto 0; pointer-events: auto; background: #ffd75e; color: #161936; border: 0; border-radius: 6px; padding: 6px 14px; font: inherit; font-size: 14px; }
+#board .again:disabled { opacity: .7; }
 .goal::before { content: '◎'; position: absolute; left: -9px; top: -22px; font-size: 20px; color: #7dff9a; text-shadow: 0 0 4px #000; }
 .goal span { color: #7dff9a; }

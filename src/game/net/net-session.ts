@@ -43,6 +43,8 @@ export interface NetHost {
   fightOver(score: [number, number], rows: BoardRow[], game?: FlagGame, win?: 0 | 1 | 2, best?: string[]): void;
   /** Obléhání / CTF: událost vlajky (jméno hráče, jeho tým, jsem to já, čí vlajka) */
   flagEvent(k: FlagEvent['k'], name: string, team: Team, me: boolean, flag: Team): void;
+  /** odveta: hlasů / potřeba (zápas začne sám, až jich je dost) */
+  vote(n: number, need: number): void;
 }
 
 export interface FeedLine { by: string; byTeam: Team; victim: string; victimTeam: Team; mine: boolean; me: boolean }
@@ -110,6 +112,7 @@ export class NetSession {
     this.dropPeers();
     this.clearFight();
     this.client = null;
+    this.pendingStart = null;
     if (announce && this.status !== 'off') this.host.say('off');
     this.status = 'off';
     this.code = '';
@@ -182,24 +185,33 @@ export class NetSession {
     if (c.mark(x, y, z)) this.host.marked(c.id, this.name, x, y, z);
   }
 
-  /** Přestřelka pro celou místnost (začne za FIGHT_DELAY) */
-  startFight(): void {
+  /**
+   * Zápas pro celou místnost (začne za FIGHT_DELAY); bots = prázdná místa
+   * doplní boti místnosti. Mimo místnost (a se serverem) založí soukromou
+   * a zápas pustí po připojení: první zápas proti botům i bez kamarádů.
+   * Vrací kód nové místnosti (hra ho dá do adresy), jinak null.
+   */
+  start(mode: 'fight' | 'siege' | 'ctf', bots = true): string | null {
     const c = this.client;
-    if (this.status !== 'online' || !c) { this.host.say('notInRoom'); return; }
-    if (this.fight) { this.host.say('fightBusy'); return; }
-    c.fight();
+    if (this.status === 'off' && this.configured) {
+      const code = this.join();
+      this.pendingStart = { mode, bots };
+      return code;
+    }
+    if (this.status !== 'online' || !c) { this.host.say('notInRoom'); return null; }
+    if (this.fight) { this.host.say('fightBusy'); return null; }
+    if (mode === 'ctf') c.ctf(bots); else if (mode === 'siege') c.siege(bots); else c.fight(bots);
+    return null;
   }
 
-  /** /siege a /ctf: zápas o vlajku pro místnost */
-  startSiege(): void { this.startFlag('siege'); }
+  /** zápas, který se pustí po připojení do nové místnosti */
+  private pendingStart: { mode: 'fight' | 'siege' | 'ctf'; bots: boolean } | null = null;
 
-  startCtf(): void { this.startFlag('ctf'); }
-
-  private startFlag(mode: 'siege' | 'ctf'): void {
-    const c = this.client;
-    if (this.status !== 'online' || !c) { this.host.say('notInRoom'); return; }
+  /** Po konci zápasu: hlas pro odvetu (stejný mód a týmy) */
+  rematch(): void {
+    if (this.status !== 'online' || !this.client) { this.host.say('notInRoom'); return; }
     if (this.fight) { this.host.say('fightBusy'); return; }
-    if (mode === 'ctf') c.ctf(); else c.siege();
+    this.client.rematch();
   }
 
   /** nesu vlajku (podle posledního stavu z místnosti) */
@@ -353,6 +365,9 @@ export class NetSession {
         this.status = 'online';
         this.retry = 0;
         this.host.say('online', this.code, c.peers.size + 1);
+        const ps = this.pendingStart;
+        this.pendingStart = null;
+        if (ps) this.start(ps.mode, ps.bots);
       } else if (e.type === 'reset') {
         this.host.resetEdits();
       } else if (e.type === 'race') {
@@ -403,6 +418,8 @@ export class NetSession {
       } else if (e.type === 'end') {
         this.host.fightOver(e.score, this.board(e.players), e.game, e.win, e.best?.map((id) => (id ? this.nameOf(id) : '')));
         this.clearFight();
+      } else if (e.type === 'vote') {
+        this.host.vote(e.n, e.need);
       } else if (e.type === 'error' && e.code === 'idle') {
         // řeší zavření spojení (4001)
       } else if (e.type === 'error') {

@@ -34,7 +34,9 @@ export type ClientEvent =
   | { type: 'fight'; fight: FightInfo | null; ev?: FlagEvent }
   | { type: 'hp'; id: number; hp: number; by: number }
   | { type: 'kill'; id: number; by: number; back: number; score: [number, number] }
-  | { type: 'end'; score: [number, number]; players: FighterInfo[]; game?: FlagGame; win?: 0 | 1 | 2; best?: BestRoles };
+  | { type: 'end'; score: [number, number]; players: FighterInfo[]; game?: FlagGame; win?: 0 | 1 | 2; best?: BestRoles }
+  /** odveta: hlasů / potřeba */
+  | { type: 'vote'; n: number; need: number };
 
 export interface Peer { id: number; name: string; track: Track }
 
@@ -152,6 +154,7 @@ export class RoomClient {
       case 'hp': this.events.push({ type: 'hp', id: m.id, hp: m.hp, by: m.by }); break;
       case 'kill': this.events.push({ type: 'kill', id: m.id, by: m.by, back: m.back, score: m.score }); break;
       case 'end': this.events.push({ type: 'end', score: m.score, players: m.players, game: m.game, win: m.win, best: m.best }); break;
+      case 'vote': this.events.push({ type: 'vote', n: m.n, need: m.need }); break;
     }
   }
 
@@ -228,10 +231,11 @@ export class RoomClient {
   }
 
   /** Přestřelka: založ zápas; zásah cizí lodi (místnost ho ověří); vlastní poškození */
-  fight(): void { if (this.joined) this.out({ t: 'fight' }); }
-  siege(): void { if (this.joined) this.out({ t: 'siege' }); }
-
-  ctf(): void { if (this.joined) this.out({ t: 'ctf' }); }
+  fight(bots = false): void { if (this.joined) this.out({ t: 'fight', bots }); }
+  siege(bots = false): void { if (this.joined) this.out({ t: 'siege', bots }); }
+  ctf(bots = false): void { if (this.joined) this.out({ t: 'ctf', bots }); }
+  /** po konci zápasu: hlas pro odvetu */
+  rematch(): void { if (this.joined) this.out({ t: 'rematch' }); }
   /** radarová věž (pata) a zásah cizí věže */
   tower(x: number, y: number, z: number): void { if (this.joined) this.out({ t: 'tower', x, y, z }); }
   towerHit(team: number, drill: boolean): void { if (this.joined) this.out({ t: 'thit', team, w: drill ? 1 : 0 }); }

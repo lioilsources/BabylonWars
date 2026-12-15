@@ -8,7 +8,7 @@ import type { BoardRow, FeedLine, NetSession } from '../net/net-session';
 import { t } from '../i18n';
 
 const FEED_MS = 6000;
-const END_BOARD_MS = 12_000;
+const END_BOARD_MS = 20_000;
 
 const mmss = (ms: number): string => {
   const s = Math.max(0, Math.ceil(ms / 1000));
@@ -23,6 +23,8 @@ export class FightHud {
   private boardOpen = false;
   private boardUntil = 0;
   private last = '';
+  /** odveta: tlačítko na tabulce po konci zápasu */
+  private again: HTMLButtonElement | null = null;
 
   constructor(root: HTMLElement, private net: NetSession) {
     this.bar = el('div', 'fight-bar');
@@ -77,6 +79,13 @@ export class FightHud {
     const w = win ?? (score[0] === score[1] ? 0 : score[0] > score[1] ? 1 : 2);
     const res = w === 0 ? t('fight.draw') : w === me?.team ? t('fight.won') : t('fight.lost');
     this.renderBoard(rows, game ? game.caps : score, res, game, best);
+    // odveta: stejný mód a týmy, začne, až pro ni hlasuje většina hráčů v místnosti
+    const b = document.createElement('button');
+    b.className = 'again';
+    b.textContent = t('fight.again');
+    b.addEventListener('click', (e) => { e.stopPropagation(); b.blur(); b.disabled = true; this.net.rematch(); });
+    this.again = b;
+    this.boardEl.append(b);
     this.boardOpen = true;
     this.boardUntil = performance.now() + END_BOARD_MS;
     this.boardEl.classList.remove('hidden');
@@ -84,6 +93,7 @@ export class FightHud {
 
   private renderBoard(rows: BoardRow[], score: [number, number], title: string | null, game?: FlagGame, best?: string[]): void {
     this.boardEl.replaceChildren();
+    this.again = null;
     const h = document.createElement('h2');
     h.textContent = title ?? t(game ? (game.mode === 'ctf' ? 'ctf.title' : 'siege.title') : 'fight.title');
     const sc = document.createElement('p');
@@ -110,6 +120,13 @@ export class FightHud {
     // konec zápasu: nejlepší v každé roli (práce obránce není vidět v sestřelech)
     const named = (best ?? []).map((n, i) => (n ? `${t(`best.${MODES[i]}`)}: ${n}` : '')).filter(Boolean);
     if (named.length) { const p = document.createElement('p'); p.className = 'best'; p.textContent = named.join(' · '); this.boardEl.append(p); }
+  }
+
+  /** Hlasy pro odvetu (n z need); tabulka vydrží, dokud se hlasuje */
+  vote(n: number, need: number): void {
+    if (!this.again) return;
+    this.again.textContent = `${t('fight.again')} ${n}/${need}`;
+    if (this.boardUntil) this.boardUntil = Math.max(this.boardUntil, performance.now() + END_BOARD_MS);
   }
 
   /** Jednou za snímek */

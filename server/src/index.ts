@@ -8,12 +8,15 @@
 // Výsledky (M5): POST /hello = identita hráče (id + HMAC token, klíč v úložišti
 // lobby), konec zápasu pošle místnost lobby a to ho zapíše do D1 (vazba DB);
 // GET /top?mode=&week=1 = žebříček (zápasy s aspoň RANKED_MIN hráči, 60 s v paměti).
+// Boti (M7): dokud v místnosti hrají boti, objekt tiká po BOTS.TICK_MS (setInterval;
+// objekt pak nespí, ale při zápasu nespí ani tak). Bez botů žádný časovač.
 import { DurableObject } from 'cloudflare:workers';
 import { NET, PROTO, ROOM_CODE_RE } from '../../src/net/protocol';
 import { hmacKey, signId, verifyId } from '../../src/net/identity';
 import { MODES } from '../../src/net/codec';
 import { LobbyCore, type LobbyInfo } from '../../src/net/lobby-core';
 import { splitEntries } from '../../src/net/codec';
+import { BOTS } from '../../src/net/room-bots';
 import { RoomCore, type MatchResult, type PlayerAttachment, type RoomStore } from '../../src/net/room-core';
 
 export interface Env {
@@ -62,6 +65,7 @@ export class Room extends DurableObject<Env> {
   /** kód místnosti (jméno objektu) pro hlášení lobby; uložený při prvním spojení */
   private code = '';
   private reported = -1;
+  private timer: ReturnType<typeof setInterval> | null = null;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -102,13 +106,25 @@ export class Room extends DurableObject<Env> {
     // jméno a přihlášení musí přežít hibernaci
     const now = this.core.attachment(a.id);
     if (now && now.hello !== wasHello) ws.serializeAttachment(now);
+    this.ticker();
     // změna počtu hráčů (příchod, vyřazení nečinného) → lobby
     await this.report();
+  }
+
+  /** Boti hrají → krok místnosti po BOTS.TICK_MS; bez nich časovač zastaví */
+  private ticker(): void {
+    if (this.core.ticking) {
+      this.timer ??= setInterval(() => { this.core.tick(); if (!this.core.ticking) this.ticker(); }, BOTS.TICK_MS);
+    } else if (this.timer) {
+      clearInterval(this.timer);
+      this.timer = null;
+    }
   }
 
   /** Alarm: hlášení lobby a vyřazení nečinných, dokud je v místnosti někdo */
   async alarm(): Promise<void> {
     this.core.sweep(); // nečinní s hrou na pozadí nic neposílají
+    this.ticker();
     this.reported = -1;
     await this.report();
   }
@@ -131,6 +147,7 @@ export class Room extends DurableObject<Env> {
     if (!a) return;
     this.sockets.delete(a.id);
     this.core.close(a.id);
+    this.ticker();
     this.ctx.waitUntil(this.report());
   }
 }
