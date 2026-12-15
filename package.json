@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "@babylonjs/core": "^9.37.1",
+    "@capacitor/app": "8.1.2",
     "@capacitor/core": "8.6.2",
     "qrcode-generator": "2.0.4"
   },

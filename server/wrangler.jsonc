@@ -16,9 +16,12 @@
     { "tag": "v1", "new_sqlite_classes": ["Room"] },
     { "tag": "v2", "new_sqlite_classes": ["Lobby"] }
   ],
-  // výsledky a žebříček (M5); bez database_id ji wrangler při nasazení založí sám
-  "d1_databases": [{ "binding": "DB", "database_name": "babylonwars" }],
+  // výsledky a žebříček (M5); bez database_id ji wrangler při prvním nasazení
+  // založí sám, a to v jurisdikci EU (jde nastavit jen při založení, docs/multiplayer.md)
+  "d1_databases": [{ "binding": "DB", "database_name": "babylonwars", "jurisdiction": "eu" }],
   "vars": {
+    // Durable Objects jen v EU (jurisdikce); `npm run dev` ji vypne, workerd ji neumí
+    "DO_JURISDICTION": "eu",
     // odkud se smí hra připojit: Pages, iOS a Android (Capacitor), vývoj
     "ALLOWED_ORIGINS": "https://lioilsources.github.io,capacitor://localhost,https://localhost,http://localhost:5173,http://localhost:4173"
   },

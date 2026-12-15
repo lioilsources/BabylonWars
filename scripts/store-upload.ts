@@ -60,7 +60,8 @@ function ios(): void {
   const review: Record<string, string> = {
     first_name: 'Oldrich', last_name: 'Vorechovsky', email_address: 'business@olin.now', demo_required: 'false',
     phone_number: env('ASC_REVIEW_PHONE'), // telefon je povinný; jen v .env, ne v repu
-    notes: 'Offline single-player game, no account or login. Fly with on-screen controls or a gamepad.',
+    notes: 'No account or login. Single-player works offline; fly with on-screen controls or a gamepad. '
+      + 'Optional online play (Play together, Invite): players get generated names (Pilot 42) and can only send six predefined quick messages, there is no free chat.',
   };
   for (const [k, v] of Object.entries(review)) write(join(md, 'review_information', `${k}.txt`), v);
   for (const [lang, [loc]] of Object.entries(LOCALES)) {

@@ -25,27 +25,52 @@
 <body>
   <img class="icon" src="icons/icon-512.png" alt="DoggioWars">
   <h1>Privacy Policy</h1>
-  <p class="updated">Last updated: November 21, 2026 · <a href="#cs">Česky níže</a></p>
+  <p class="updated">Last updated: December 15, 2026 · <a href="#cs">Česky níže</a></p>
 
   <h2>Overview</h2>
-  <p>DoggioWars (<code>com.ol1n.doggiowars</code>) is a free flying game by Oldřich Vořechovský (ol1n), available as an iOS and Android app and on the web. It has <strong>no accounts, no ads, no analytics, no tracking SDKs and no in-app purchases</strong>. The game does not collect, send or sell any personal data.</p>
+  <p>DoggioWars (<code>com.ol1n.doggiowars</code>) is a free flying game by Oldřich Vořechovský (ol1n), available as an iOS and Android app and on the web. It has <strong>no accounts, no ads, no analytics, no tracking SDKs and no in-app purchases</strong>. We never ask for your name, e-mail, age, location, contacts or any other personal details, and we sell nothing.</p>
+  <p><strong>Flying solo sends nothing anywhere.</strong> Only the online features (Play together, rooms with friends, matches, the daily challenge and leaderboards) talk to the game server, as described below. If the server is unavailable, the game keeps working for one player.</p>
 
   <h2>What stays on your device</h2>
-  <p>Your settings (language, controls, quality, volume, an optional Twitch bridge address) are saved in the app's local storage on your device. They never leave it. Uninstalling the app or clearing site data deletes them. The world is generated on the device; nothing about your game is uploaded.</p>
+  <p>Your settings (language, controls, quality, volume, an optional Twitch bridge address), your generated pilot name and your anonymous player ID are saved in the app's local storage on your device. Uninstalling the app or clearing site data deletes them. The world is generated on the device.</p>
 
-  <h2>Network</h2>
+  <h2>Online play: what the game server processes</h2>
   <ul>
-    <li><strong>App (iOS, Android):</strong> all game files are inside the app package. The game makes no network requests on its own.</li>
+    <li><strong>Generated pilot name</strong> such as "Pilot 42". The game picks it at random; you cannot type your own name, and the server rejects any other name. Other players in your room and the leaderboards show it.</li>
+    <li><strong>Anonymous player ID:</strong> a random identifier with a signature, created by the server the first time you use an online feature and kept on your device. It only links your results together. It is not your device ID, advertising ID or any account.</li>
+    <li><strong>Results:</strong> for matches the mode, team, role, points, flag captures and kills; for the daily challenge your best time, number of attempts and the flight path of your best run (shown to others as a transparent "ghost").</li>
+    <li><strong>Live game data:</strong> while you are in a room, your ship's position, shots, building and the predefined messages are passed to the other players in that room in real time. The room keeps only the changes to the world (holes and armour), without names or IDs.</li>
+    <li><strong>No free chat:</strong> players can only send six predefined quick messages (like "Come to me!") and map markers. No text, voice, photos or files can be exchanged.</li>
+    <li><strong>IP address:</strong> like any server, Cloudflare receives your IP address to deliver the connection. The game server uses it only briefly in memory to limit the number of requests; it is not written to the database.</li>
+  </ul>
+  <p>Legal basis (GDPR): providing the online features you start (Art. 6(1)(b)) and our legitimate interest in running fair leaderboards and protecting the service from abuse (Art. 6(1)(f)).</p>
+
+  <h2>Processor and location</h2>
+  <p>The game server runs on <strong>Cloudflare</strong> (Cloudflare, Inc., Workers, Durable Objects and D1 database) as our processor under its <a href="https://www.cloudflare.com/cloudflare-customer-dpa/">Data Processing Addendum</a>. Rooms, the lobby and the results database are configured to run and store data <strong>only in the European Union</strong> (Cloudflare EU jurisdiction). Cloudflare's global network still handles the connection itself and keeps short-lived technical logs for operation and security; see <a href="https://www.cloudflare.com/privacypolicy/">Cloudflare's privacy policy</a>. Nobody else receives the data.</p>
+
+  <h2>How long we keep it</h2>
+  <ul>
+    <li>Match results, daily challenge results and your player record: deleted automatically <strong>12 months</strong> after your last online game.</li>
+    <li>Daily challenge ghosts (flight paths): removed after <strong>30 days</strong>.</li>
+    <li>Live game data is not stored; room world changes are overwritten by the next game in that room.</li>
+  </ul>
+
+  <h2>Your rights</h2>
+  <p>You can ask for access to or deletion of your data, or object to its processing, by writing to the contact below (tell us your pilot name and roughly when you played, so we can find it). Clearing the app's data removes your player ID from your device; what remains on the server can then no longer be linked to you and is deleted on the schedule above. You may also complain to a data protection authority (in the Czech Republic the ÚOOÚ, <a href="https://uoou.gov.cz">uoou.gov.cz</a>).</p>
+
+  <h2>Other network use</h2>
+  <ul>
+    <li><strong>App (iOS, Android):</strong> all game files are inside the app package; apart from the online features above the game makes no network requests.</li>
     <li><strong>Web version:</strong> the game is downloaded from GitHub Pages. Like every web host, GitHub processes your IP address to deliver the files (see <a href="https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement">GitHub's privacy statement</a>). After the first load the game works offline.</li>
     <li><strong>Twitch chat bridge (optional, off by default):</strong> streamers can enter the address of their own chat bridge service in the command line (<code>/bridge</code>). The game then periodically asks that address for chat events (for example "spawn a dragon"). The request goes only to the address you entered and carries nothing about you. The developer does not run or receive data from any such service.</li>
-    <li><strong>Links:</strong> "Source code", "Privacy" and the licence link in Settings open in your browser.</li>
+    <li><strong>Links:</strong> "Source code", "Privacy", the licence link and store links open in your browser or store app.</li>
   </ul>
 
   <h2>Children</h2>
-  <p>The game collects no data from anyone, including children.</p>
+  <p>The game does not ask for age or any personal details. Online, players are identified only by generated names and can communicate only with predefined messages, so children cannot share personal information through the game.</p>
 
   <h2>Changes</h2>
-  <p>If a future version starts processing any data, this page will be updated before that version is released.</p>
+  <p>If the game starts processing other data, this page will be updated before that version is released.</p>
 
   <h2>Contact</h2>
   <div class="box">Oldřich Vořechovský (ol1n)<br><a href="mailto:business@olin.now">business@olin.now</a></div>
@@ -54,27 +79,52 @@
 
   <div lang="cs">
   <h1>Zásady ochrany soukromí</h1>
-  <p class="updated">Aktualizováno 21. listopadu 2026</p>
+  <p class="updated">Aktualizováno 15. prosince 2026</p>
 
   <h2>Přehled</h2>
-  <p>DoggioWars (<code>com.ol1n.doggiowars</code>) je bezplatná letecká hra od Oldřicha Vořechovského (ol1n) pro iOS, Android a web. <strong>Žádné účty, reklamy, analytika, sledovací SDK ani nákupy v aplikaci.</strong> Hra nesbírá, neodesílá ani neprodává žádné osobní údaje.</p>
+  <p>DoggioWars (<code>com.ol1n.doggiowars</code>) je bezplatná letecká hra od Oldřicha Vořechovského (ol1n) pro iOS, Android a web. <strong>Žádné účty, reklamy, analytika, sledovací SDK ani nákupy v aplikaci.</strong> Nikdy se neptáme na jméno, e-mail, věk, polohu, kontakty ani jiné osobní údaje a nic neprodáváme.</p>
+  <p><strong>Hra pro jednoho nikam nic neposílá.</strong> Se serverem hry mluví jen online funkce (Hrát spolu, místnosti s kamarády, zápasy, denní výzva a žebříčky), jak je popsáno níže. Když server není dostupný, hra pro jednoho funguje dál.</p>
 
   <h2>Co zůstává v zařízení</h2>
-  <p>Nastavení (jazyk, řízení, kvalita, hlasitost, případná adresa Twitch bridge) se ukládá do místního úložiště aplikace ve vašem zařízení a nikam se neodesílá. Odinstalace aplikace nebo smazání dat webu ho odstraní. Svět se generuje přímo v zařízení; nic z vaší hry se nikam nenahrává.</p>
+  <p>Nastavení (jazyk, řízení, kvalita, hlasitost, případná adresa Twitch bridge), vygenerované jméno pilota a anonymní id hráče se ukládají do místního úložiště aplikace ve vašem zařízení. Odinstalace aplikace nebo smazání dat webu je odstraní. Svět se generuje přímo v zařízení.</p>
 
-  <h2>Síť</h2>
+  <h2>Hra online: co zpracovává server hry</h2>
   <ul>
-    <li><strong>Aplikace (iOS, Android):</strong> všechny soubory hry jsou přímo v balíčku aplikace. Hra sama žádné síťové požadavky nedělá.</li>
+    <li><strong>Vygenerované jméno pilota</strong>, např. „Pilot 42“. Hra ho losuje sama; vlastní jméno napsat nejde a server jiné jméno nepřijme. Vidí ho ostatní hráči v místnosti a žebříčky.</li>
+    <li><strong>Anonymní id hráče:</strong> náhodný identifikátor s podpisem, který server vytvoří při prvním použití online funkce a který zůstává ve vašem zařízení. Slouží jen ke spojení vašich výsledků. Není to id zařízení, reklamní id ani účet.</li>
+    <li><strong>Výsledky:</strong> u zápasů mód, tým, role, body, donesené vlajky a sestřely; u denní výzvy nejlepší čas, počet pokusů a dráha nejlepší jízdy (ostatním se přehraje jako průhledný „duch“).</li>
+    <li><strong>Živá data hry:</strong> během pobytu v místnosti se poloha lodi, výstřely, stavění a předdefinované zprávy v reálném čase předávají ostatním hráčům v téže místnosti. Místnost si pamatuje jen změny světa (díry a pancíř), bez jmen a id.</li>
+    <li><strong>Žádný volný chat:</strong> hráči si mohou poslat jen šest předdefinovaných rychlých zpráv (např. „Ke mně!“) a značky na mapě. Text, hlas, fotky ani soubory si vyměnit nejde.</li>
+    <li><strong>IP adresa:</strong> jako každý server ji Cloudflare dostane, aby mohl doručit spojení. Server hry ji krátce drží v paměti jen kvůli omezení počtu požadavků; do databáze se nezapisuje.</li>
+  </ul>
+  <p>Právní základ (GDPR): poskytnutí online funkcí, které sami spustíte (čl. 6 odst. 1 písm. b), a oprávněný zájem na férových žebříčcích a ochraně služby před zneužitím (čl. 6 odst. 1 písm. f).</p>
+
+  <h2>Zpracovatel a umístění</h2>
+  <p>Server hry běží na <strong>Cloudflare</strong> (Cloudflare, Inc., Workers, Durable Objects a databáze D1) jako našem zpracovateli podle jeho <a href="https://www.cloudflare.com/cloudflare-customer-dpa/">smlouvy o zpracování (DPA)</a>. Místnosti, lobby i databáze výsledků jsou nastavené tak, aby běžely a ukládaly data <strong>jen v Evropské unii</strong> (jurisdikce EU Cloudflare). Samotné spojení obsluhuje celosvětová síť Cloudflare, která si kvůli provozu a bezpečnosti krátce drží technické záznamy; viz <a href="https://www.cloudflare.com/privacypolicy/">zásady Cloudflare</a>. Nikdo další data nedostává.</p>
+
+  <h2>Jak dlouho data držíme</h2>
+  <ul>
+    <li>Výsledky zápasů a denní výzvy a záznam hráče: automaticky se smažou <strong>12 měsíců</strong> po vaší poslední hře online.</li>
+    <li>Duchové denní výzvy (dráhy letu): smažou se po <strong>30 dnech</strong>.</li>
+    <li>Živá data hry se neukládají; změny světa v místnosti přepíše další hra v ní.</li>
+  </ul>
+
+  <h2>Vaše práva</h2>
+  <p>O přístup k údajům, jejich výmaz nebo námitku proti zpracování požádejte na kontaktu níže (napište jméno pilota a přibližně kdy jste hráli, ať data najdeme). Smazáním dat aplikace zmizí id hráče z vašeho zařízení; co zůstane na serveru, už k vám nejde přiřadit a smaže se podle lhůt výše. Stížnost můžete podat u Úřadu pro ochranu osobních údajů (<a href="https://uoou.gov.cz">uoou.gov.cz</a>).</p>
+
+  <h2>Jiné síťové požadavky</h2>
+  <ul>
+    <li><strong>Aplikace (iOS, Android):</strong> všechny soubory hry jsou přímo v balíčku aplikace; kromě online funkcí výše hra žádné síťové požadavky nedělá.</li>
     <li><strong>Webová verze:</strong> hra se stahuje z GitHub Pages. Jako každý hosting zpracovává GitHub vaši IP adresu, aby mohl soubory doručit (viz <a href="https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement">zásady GitHubu</a>). Po prvním načtení hra funguje offline.</li>
     <li><strong>Twitch chat bridge (volitelné, výchozí vypnuto):</strong> streamer může v příkazové řádce (<code>/bridge</code>) zadat adresu své vlastní služby. Hra se jí pak pravidelně ptá na události z chatu (např. „vypusť draka“). Požadavek jde jen na zadanou adresu a nenese nic o vás. Provozovatel hry žádnou takovou službu neprovozuje a žádná data z ní nedostává.</li>
-    <li><strong>Odkazy:</strong> „Zdrojový kód“, „Soukromí“ a odkaz na licenci v nastavení se otevřou v prohlížeči.</li>
+    <li><strong>Odkazy:</strong> „Zdrojový kód“, „Soukromí“, odkaz na licenci a odkazy do obchodu se otevřou v prohlížeči nebo v aplikaci obchodu.</li>
   </ul>
 
   <h2>Děti</h2>
-  <p>Hra nesbírá data od nikoho, dětí nevyjímaje.</p>
+  <p>Hra se neptá na věk ani na osobní údaje. Online hráče označují jen vygenerovaná jména a domluvit se jde jen předdefinovanými zprávami, takže děti přes hru osobní údaje sdílet nemohou.</p>
 
   <h2>Změny</h2>
-  <p>Kdyby budoucí verze začala zpracovávat jakákoli data, tato stránka se upraví dřív, než ta verze vyjde.</p>
+  <p>Kdyby hra začala zpracovávat další údaje, tato stránka se upraví dřív, než ta verze vyjde.</p>
 
   <h2>Kontakt</h2>
   <div class="box">Oldřich Vořechovský (ol1n)<br><a href="mailto:business@olin.now">business@olin.now</a></div>

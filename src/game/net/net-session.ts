@@ -18,6 +18,8 @@ export interface NetHost {
   match: Match;
   seed: number;
   say(key: NetMsg, ...args: (string | number)[]): void;
+  /** místnost odmítla jinou verzi protokolu; serverProto = její verze (null = neuvedla) */
+  versionMismatch(serverProto: number | null): void;
   /** místnost má jiný svět: načti hru znovu s jejím seedem */
   reloadWithSeed(seed: number, code: string): void;
   /** cizí úpravy světa (po pořadí z místnosti) */
@@ -58,7 +60,7 @@ export interface FightState { at: number; end: number; score: [number, number]; 
 /** kolik cizích úprav vykopat za snímek (dohánění logu nezamrzne hru) */
 const EDITS_PER_FRAME = 200;
 
-export type NetMsg = 'joining' | 'online' | 'joined' | 'left' | 'lost' | 'retry' | 'failed' | 'proto' | 'full' | 'off'
+export type NetMsg = 'joining' | 'online' | 'joined' | 'left' | 'lost' | 'retry' | 'failed' | 'full' | 'off'
   | 'race' | 'raceGo' | 'result' | 'idle' | 'notInRoom' | 'fight' | 'fightJoin' | 'fightGo' | 'fightBusy' | 'siege' | 'siegeJoin' | 'ctf' | 'ctfJoin' | 'defense' | 'defenseJoin';
 
 const NET_RACE_S = NET.RACE_DELAY / 1000;
@@ -457,7 +459,8 @@ export class NetSession {
       } else if (e.type === 'error') {
         // místnost nás odmítla: znovu se nepřipojuj
         this.status = 'failed';
-        this.host.say(e.code === 'proto' ? 'proto' : e.code === 'full' ? 'full' : 'failed');
+        if (e.code === 'proto') this.host.versionMismatch(e.proto ?? null);
+        else this.host.say(e.code === 'full' ? 'full' : 'failed');
       }
     }
     c.events.length = 0;

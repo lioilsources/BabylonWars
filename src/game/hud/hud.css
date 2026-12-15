@@ -199,3 +199,13 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #2e3155; tou
 #join-banner b { color: #ffd75e; font-size: 15px; }
 #join-banner .code { font-size: 28px; font-weight: 700; letter-spacing: .16em; }
 #join-banner small { font-size: 11px; opacity: .85; }
+/* jiná verze protokolu (M8): nahoře uprostřed, nad úvodní obrazovkou */
+#outdated { position: absolute; left: 50%; top: 10vh; transform: translateX(-50%); z-index: 25; width: min(460px, 90vw); padding: 12px 16px; background: #161936f0; border: 2px solid #ffd75e; border-radius: 10px; box-shadow: 0 2px 10px #0008; pointer-events: auto; text-align: center; }
+#outdated.hidden { display: none; }
+#outdated p { margin: 0 0 10px; font-size: 15px; line-height: 1.4; }
+#outdated div { display: flex; gap: 8px; justify-content: center; }
+#outdated a, #outdated button { padding: 8px 14px; font: inherit; font-size: 14px; color: #e8ecff; background: #2a2f63; border: 0; border-radius: 8px; text-decoration: none; cursor: pointer; }
+#outdated .primary { color: #161936; background: #ffd75e; }
+/* web v mobilu s ?room=: otevřít nainstalovanou aplikaci (M8) */
+#b-openapp { justify-self: center; margin-top: 8px; padding: 8px 14px; font-size: 14px; color: #161936; background: #ffd75e; border-radius: 8px; text-decoration: none; pointer-events: auto; }
+#b-openapp.hidden { display: none; }

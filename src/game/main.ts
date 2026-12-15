@@ -60,7 +60,9 @@ import { TouchInput } from './input/touch';
 import { isTouch, loadSettings, saveSettings, TUNING, type Quality, type Settings } from './settings';
 import { FOG_COLOR, SKY_BASE, Sky } from './sky';
 import { createVoxelMaterials } from './voxel.material';
-import { isNativeApp, registerServiceWorker } from './pwa';
+import { isNativeApp, nativePlatform, registerServiceWorker } from './pwa';
+import { OutdatedBanner } from './hud/outdated';
+import { APPS_LIVE, PUBLIC_URL, mobilePlatform, openInAppUrl, roomFromUrl } from './app-links';
 import { InvitePanel } from './hud/invite';
 import { FightHud } from './hud/fight';
 import { identity, lobbyInfo, quickCode } from './net/lobby';
@@ -375,8 +377,7 @@ async function boot(): Promise<void> {
   const ROOMS_URL = (params.get('rooms') ?? (import.meta.env.VITE_ROOMS_URL as string | undefined) ?? '').replace(/\/$/, '');
   if (!settings.pilotName) { settings.pilotName = `Pilot ${10 + Math.floor(Math.random() * 90)}`; save(); }
   // Odkaz do místnosti: na webu adresa hry; v aplikaci z obchodu webová
-  // verze (capacitor://… by kamarádovi nefungovalo)
-  const PUBLIC_URL = 'https://lioilsources.github.io/BabylonWars/';
+  // verze (capacitor://… by kamarádovi nefungovalo), PUBLIC_URL v app-links.ts
   const roomLink = (code: string): string => {
     const u = new URL(isNativeApp() ? PUBLIC_URL : location.href);
     u.search = '';
@@ -391,9 +392,13 @@ async function boot(): Promise<void> {
     if (code) u.searchParams.set('room', code); else u.searchParams.delete('room');
     history.replaceState(null, '', u);
   };
+  // jiná verze protokolu (M8): obchodní build → odkaz do obchodu, web → načíst znovu
+  const platform = nativePlatform();
+  const outdated = new OutdatedBanner(hudRoot, platform);
   const net = new NetSession(ROOMS_URL, settings.pilotName, {
     match, seed,
     say: (key, ...args) => konsole.say(t(`net.${key}`, ...(key === 'online' ? [...args, roomLink(net.code)] : args))),
+    versionMismatch: (serverProto) => outdated.show(serverProto),
     reloadWithSeed: (s, code) => {
       const u = new URL(location.href);
       u.searchParams.set('seed', String(s));
@@ -615,13 +620,17 @@ async function boot(): Promise<void> {
   // (?room=) jde rovnou do místnosti a lobby se neptá.
   const start = document.getElementById('start')!;
   const lobbyEl = document.getElementById('lobby')!;
+  const openApp = document.getElementById('b-openapp') as HTMLAnchorElement;
   const together = document.getElementById('b-together') as HTMLButtonElement;
   const startText = (): void => {
     document.getElementById('start-go')!.textContent = t(gamepad.active ? 'start.pad' : isTouch ? 'start.tap' : 'start.click');
   };
   startText();
   let lobbyTimer = 0;
-  const onGesture = (e: Event): void => { if (!lobbyEl.contains(e.target as Node) && !leaders.el.contains(e.target as Node)) hideStart(); };
+  const onGesture = (e: Event): void => {
+    const el = e.target as Node;
+    if (!lobbyEl.contains(el) && !leaders.el.contains(el) && !outdated.el.contains(el) && !openApp.contains(el)) hideStart();
+  };
   const hideStart = (): void => {
     start.classList.add('hidden');
     if (settings.gyroAim && !gyro.granted) enableGyro(false);
@@ -636,13 +645,16 @@ async function boot(): Promise<void> {
     hideStart();
     if (net.join(code, pub)) setRoomParam(code);
   };
+  let lobbyWarned = false;
   const renderLobby = (info: LobbyInfo | null): void => {
     const stats = document.getElementById('lobby-stats')!, games = document.getElementById('lobby-games')!;
     games.replaceChildren();
     // jiná verze protokolu: do veřejných her by se stejně nepřipojil
     const old = info !== null && info.proto !== PROTO;
     together.disabled = old;
-    if (!info || old) { stats.textContent = t(old && info.proto > PROTO ? 'lobby.old' : 'lobby.down'); return; }
+    // hláška jednou (lobby se ptá každých 15 s, zavřená se nemá vracet)
+    if (old && !lobbyWarned) { lobbyWarned = true; outdated.show(info.proto); }
+    if (!info || old) { stats.textContent = t(!info ? 'lobby.down' : info.proto > PROTO ? 'lobby.old' : 'ver.server'); return; }
     stats.textContent = info.online ? t('lobby.stats', info.online, info.games.length) : t('lobby.empty');
     for (const g of info.games) {
       const b = document.createElement('button');
@@ -676,6 +688,24 @@ async function boot(): Promise<void> {
       openInvite();
     });
   });
+
+  // Odkazy do aplikace (M8): nainstalovanou hru otevře doggiowars://room/KÓD
+  // (Capacitor App plugin: při spuštění odkazem i za běhu). Na webu v mobilu
+  // s ?room= tlačítko „Otevřít v aplikaci“, až budou appky v obchodech.
+  const joinFromLink = (url: string | undefined): void => {
+    const code = roomFromUrl(url);
+    if (!code || !net.configured || (net.code === code && net.status !== 'off' && net.status !== 'failed')) return;
+    enterRoom(code, false);
+  };
+  if (isNativeApp()) {
+    void import('@capacitor/app').then(({ App }) => {
+      void App.addListener('appUrlOpen', (e) => joinFromLink(e.url));
+      void App.getLaunchUrl().then((r) => joinFromLink(r?.url)).catch(() => {});
+    });
+  } else if (APPS_LIVE && roomParam !== null) {
+    const href = openInAppUrl(roomParam.toUpperCase(), mobilePlatform(navigator.userAgent, navigator.maxTouchPoints));
+    if (href) { openApp.href = href; openApp.classList.remove('hidden'); }
+  }
 
   const onKey = (code: string): void => {
     if (panel.isOpen || invite.isOpen || leaders.isOpen) return;
