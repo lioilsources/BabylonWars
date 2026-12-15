@@ -176,3 +176,26 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #2e3155; tou
 #board .again:disabled { opacity: .7; }
 .goal::before { content: '◎'; position: absolute; left: -9px; top: -22px; font-size: 20px; color: #7dff9a; text-shadow: 0 0 4px #000; }
 .goal span { color: #7dff9a; }
+
+/* žebříčky (M7 část 3) */
+#leaders { position: absolute; inset: 0; z-index: 30; display: none; place-items: center; background: #0008; pointer-events: auto; }
+#leaders.open { display: grid; }
+#leaders .panel { width: min(480px, calc(100vw - 24px)); max-height: calc(100vh - 32px); overflow: auto; background: #161936f2; border: 1px solid #fff3; border-radius: 10px; padding: 14px 16px; text-align: center; display: grid; gap: 10px; }
+#leaders h2 { margin: 0; font-size: 18px; color: #ffd75e; }
+#leaders .buttons { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; }
+#leaders button { background: var(--btn); color: var(--fg); border: 1px solid #fff5; border-radius: 8px; padding: 6px 10px; font: inherit; font-size: 13px; cursor: pointer; }
+#leaders button.on { background: #ffd75e; color: #1d1f3a; border-color: #ffd75e; font-weight: 700; }
+#leaders table { border-collapse: collapse; width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
+#leaders th, #leaders td { padding: 3px 6px; text-align: right; }
+#leaders th:nth-child(2), #leaders td:nth-child(2) { text-align: left; }
+#leaders tr:nth-child(even) td { background: #ffffff0d; }
+#leaders p { margin: 0; font-size: 12px; opacity: .85; }
+
+/* pozvánka pro diváky (!join na Twitchi) */
+#join-banner { position: absolute; right: 12px; bottom: 12px; z-index: 15; display: flex; gap: 10px; align-items: center; padding: 8px 12px 8px 8px; background: #161936e6; border: 2px solid #9146ff; border-radius: 10px; box-shadow: 0 2px 10px #0008; }
+#join-banner.hidden { display: none; }
+#join-banner .qr { background: #fff; border-radius: 6px; padding: 4px; width: 96px; }
+#join-banner .qr svg { display: block; width: 100%; height: auto; }
+#join-banner b { color: #ffd75e; font-size: 15px; }
+#join-banner .code { font-size: 28px; font-weight: 700; letter-spacing: .16em; }
+#join-banner small { font-size: 11px; opacity: .85; }

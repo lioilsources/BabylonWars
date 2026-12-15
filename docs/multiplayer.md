@@ -479,6 +479,37 @@ vlny. Obtížnost tedy roste plynule a zlom je kolem 8. vlny pro 3 lodě.
   IF NOT EXISTS` při prvním dotazu lobby), stejně jako u M5; ruční migrace
   nejsou potřeba.
 
+## Obrazovka žebříčků a `!join` na Twitchi (M7, část 3)
+
+- **Žebříčky:** tlačítko „Žebříčky“ na úvodní obrazovce, „Top“ v menu nebo
+  `/top`. Záložky Denní (dnes / včera, `GET /daily`), Přestřelka, Obléhání,
+  CTF, Obrana (7 dní / celkem, `GET /top`). Klient drží každou odpověď minutu
+  v paměti a ptá se jen při otevřené obrazovce; server má cache 60 s a limit
+  30 dotazů za minutu na adresu. Žebříček společného `/race` v místnosti
+  v D1 není (trať je pokaždé jiná); časy závodu se porovnávají v denní výzvě.
+- **`!join`:** `chatbridge` čte chat Twitche anonymně a do chatu psát neumí,
+  takže hra odkaz do chatu neposílá. Místo toho, když divák napíše `!join`,
+  hra (s nastaveným `/bridge`) otevře místnost pro diváky: bez místnosti
+  založí veřejnou, v soukromé místnosti ji zveřejní zprávou `open` (protokol 14).
+  Zároveň v rohu obrazovky na 60 s ukáže **kód, odkaz a QR**, které diváci
+  vidí ve streamu. Místnost je pak i v seznamu her a v „Hrát spolu“.
+  Víc `!join` naráz = jedna pozvánka (20 s), `/chatoff` vypne i `!join`.
+- **Nastavení u streamera** (jen konfigurace chatbridge, žádný kód ani token):
+  do `actions` v jeho configu přidat
+
+  ```yaml
+  - name: join
+    aliases: ["!join", "!hraj"]
+    type: effect
+    params: { effect: "join" }
+    ttl: 0
+    weight: 0
+  ```
+
+- **Odkaz přímo do chatu** by potřeboval účet bota na Twitchi a jeho OAuth
+  token v chatbridge (zápis přes IRC). To je rozhodnutí vlastníka; hra se
+  kvůli tomu měnit nemusí.
+
 ## První nasazení (ruční kroky v účtu)
 
 1. Účet Cloudflare (free plán stačí). V dashboardu **Workers & Pages** jednou

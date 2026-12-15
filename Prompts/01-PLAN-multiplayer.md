@@ -540,9 +540,15 @@ soukromou místnost), HUD s vlnou a trupem jádra, značka JÁDRO; headless
 vzorek po 0,25 s v decimetrových rozdílech, ~1,5 kB za minutu; duch nejlepší
 jízdy dne leží v D1 místo R2 — bez ručního zakládání bucketu — a přehraje se
 jako průhledná stíhačka). Čtení žebříčků a ducha hlídá limit 30/min na adresu.
+Obrazovka žebříčků (denní výzva, Přestřelka, Obléhání, CTF, Obrana; „Žebříčky“,
+„Top“, `/top`). `!join` na Twitchi: efekt `join` z chatbridge otevře místnost
+divákům (veřejná, zpráva `open`) a ukáže v rohu kód a QR pro stream; do chatu
+hra psát nemůže (chatbridge je anonymní). Protokol 14.
 **Zbývá:** Obranu ostrova ověřit hraním (tempo vln, síla draků proti
-lidem), monstra ve volném letu jsou dál kulisy; herní večery, Discord,
-`!join` na Twitchi, obrazovka žebříčků; denní výzvu ověřit hraním; boti zatím
+lidem), monstra ve volném letu jsou dál kulisy; herní večery a Discord
+(rozhoduje vlastník); denní výzvu a `!join` ověřit hraním a na streamu (akce
+`join` do configu chatbridge u streamera); odkaz přímo do chatu Twitche
+by potřeboval token bota (rozhoduje vlastník); boti zatím
 nepoužívají boost, neuhýbají a nevidí díry v terénu.
 
 ### M8 — Obchody a pravidla (S)

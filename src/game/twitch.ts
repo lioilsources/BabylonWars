@@ -1,7 +1,9 @@
 // Twitch chat → hra přes službu chatbridge (port mods/chatbridge/init.lua).
 // Hra se služby ptá GET <url>/events?since=&max= (jedna žádost naráz, 1 s mezi
 // koly); služba musí povolit CORS pro origin hry. Události: spawn (entity
-// "doggiowars:<druh>", count, ttl) a system (throttled). /chatoff vše
+// "doggiowars:<druh>", count, ttl), effect `join` (divák napsal !join: hra
+// otevře místnost pro diváky a ukáže na obrazovce kód a QR — chatbridge čte
+// chat anonymně, do chatu psát neumí) a system (throttled). /chatoff vše
 // uklidí, /chaton zase zapne.
 import type { Creatures } from '../sim/creatures';
 import { SPECIES } from '../sim/creatures';
@@ -13,7 +15,7 @@ interface BridgeEvent {
   type?: string;
   action?: string;
   ttl?: number;
-  params?: { entity?: string; count?: number };
+  params?: { entity?: string; count?: number; effect?: string };
 }
 interface BridgeResponse { events?: BridgeEvent[]; latest?: number; reset?: boolean }
 
@@ -25,6 +27,9 @@ export interface ChatHost {
   notify(msg: string): void;
 }
 
+/** !join nejvýš jednou za tolik sekund (víc diváků naráz = jedna pozvánka) */
+export const JOIN_COOLDOWN = 20;
+
 export class ChatBridge {
   enabled = true;
   private url = '';
@@ -33,9 +38,14 @@ export class ChatBridge {
   private busy = false;
   private tracked: { id: number; expires: number }[] = [];
   private failures = 0;
+  private lastJoin = -Infinity;
+  /** !join: otevři místnost divákům a ukaž pozvánku (nastaví hra po vytvoření místností) */
+  private join: (() => void) | null = null;
   status = 'off';
 
   constructor(private host: ChatHost) {}
+
+  onJoin(fn: () => void): void { this.join = fn; }
 
   /** Nastaví URL služby ('' = vypnout) */
   connect(url: string): void {
@@ -104,7 +114,14 @@ export class ChatBridge {
       if (ev.action === 'throttled') this.host.notify('[chatbridge] world is full, spawns paused');
       return;
     }
-    if (!this.enabled || ev.type !== 'spawn') return;   // neznámé typy ignorovat (dopředná kompatibilita)
+    if (!this.enabled) return;
+    if (ev.type === 'effect' && (ev.action === 'join' || ev.params?.effect === 'join')) {
+      if (now - this.lastJoin < JOIN_COOLDOWN) return;
+      this.lastJoin = now;
+      this.join?.();
+      return;
+    }
+    if (ev.type !== 'spawn') return;   // neznámé typy ignorovat (dopředná kompatibilita)
     const entity = ev.params?.entity;
     if (typeof entity !== 'string') return;
     const species = entity.replace(/^doggiowars:/, '');

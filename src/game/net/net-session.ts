@@ -210,6 +210,18 @@ export class NetSession {
   /** zápas, který se pustí po připojení do nové místnosti */
   private pendingStart: { mode: 'fight' | 'siege' | 'ctf' | 'defense'; bots: boolean } | null = null;
 
+  /**
+   * !join na Twitchi: místnost pro diváky. Bez místnosti založí veřejnou,
+   * v místnosti ji zveřejní v seznamu her lobby. Vrací kód (null = bez serveru).
+   */
+  openToViewers(): string | null {
+    if (!this.configured) return null;
+    if (this.status === 'off' || !this.code || !this.client) return this.join(undefined, true);
+    this.pub = true;
+    this.client.openRoom();
+    return this.code;
+  }
+
   /** Po konci zápasu: hlas pro odvetu (stejný mód a týmy) */
   rematch(): void {
     if (this.status !== 'online' || !this.client) { this.host.say('notInRoom'); return; }
