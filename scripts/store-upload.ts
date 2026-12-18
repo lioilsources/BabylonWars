@@ -42,6 +42,12 @@ function pngs(store: string, lang: string): string[] {
   return readdirSync(dir).filter((f) => f.endsWith('.png')).sort().map((f) => join(dir, f));
 }
 
+/** Verze v ASC = poslední tag v* (CI z něj staví MARKETING_VERSION), jinak APP_VERSION. */
+function appVersion(): string {
+  if (process.env.APP_VERSION) return process.env.APP_VERSION;
+  return execFileSync('git', ['describe', '--tags', '--abbrev=0', '--match', 'v*'], { encoding: 'utf8' }).trim().replace(/^v/, '');
+}
+
 function env(name: string): string {
   const v = process.env[name];
   if (!v) throw new Error(`chybí proměnná ${name}`);
@@ -92,7 +98,7 @@ function ios(): void {
   const cwd = join(OUT, 'ios');
   writeFileSync(join(cwd, 'Deliverfile'), '# parametry jdou z příkazové řádky (scripts/store-upload.ts)\n');
   try {
-    execFileSync('fastlane', ['deliver', '--api_key_path', keyJson, '--app_identifier', BUNDLE, '--app_version', '1.0',
+    execFileSync('fastlane', ['deliver', '--api_key_path', keyJson, '--app_identifier', BUNDLE, '--app_version', appVersion(),
       '--metadata_path', resolve(md), '--screenshots_path', resolve(shots), '--skip_binary_upload', 'true',
       '--overwrite_screenshots', 'true', '--submit_for_review', 'false', '--automatic_release', 'false',
       '--run_precheck_before_submit', 'false', '--force', 'true'], { stdio: 'inherit', cwd });
