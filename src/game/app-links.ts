@@ -7,6 +7,8 @@
 import { parseRoomCode } from '../net/protocol';
 
 export const APP_ID = 'com.ol1n.doggiowars';
+/** Android balíček v Google Play: původní com.ol1n.doggiowars zůstal v Play zamčený na uzavřený test */
+export const PLAY_PACKAGE = 'com.ol1n.doggiowarsgame';
 export const APP_SCHEME = 'doggiowars';
 /** Veřejná webová verze; sem vedou sdílené odkazy i z aplikace */
 export const PUBLIC_URL = 'https://lioilsources.github.io/BabylonWars/';
@@ -20,7 +22,7 @@ export type Platform = 'ios' | 'android' | 'web';
 
 /** Stránka hry v obchodě dané platformy; bez známého Apple ID marketingová stránka */
 export function storeUrl(p: Platform): string {
-  if (p === 'android') return `https://play.google.com/store/apps/details?id=${APP_ID}`;
+  if (p === 'android') return `https://play.google.com/store/apps/details?id=${PLAY_PACKAGE}`;
   if (p === 'ios' && APP_STORE_ID) return `https://apps.apple.com/app/id${APP_STORE_ID}`;
   return MARKETING_URL;
 }
@@ -50,7 +52,7 @@ export function mobilePlatform(ua: string, touchPoints: number): Platform {
  * iOS: vlastní schéma (bez aplikace Safari jen ohlásí neplatnou adresu).
  */
 export function openInAppUrl(code: string, p: Platform): string | null {
-  if (p === 'android') return `intent://room/${code}#Intent;scheme=${APP_SCHEME};package=${APP_ID};end`;
+  if (p === 'android') return `intent://room/${code}#Intent;scheme=${APP_SCHEME};package=${PLAY_PACKAGE};end`;
   if (p === 'ios') return `${APP_SCHEME}://room/${code}`;
   return null;
 }
