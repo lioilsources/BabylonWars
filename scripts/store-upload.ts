@@ -20,6 +20,8 @@ const LOCALES: Record<string, [string, string]> = {
   tr: ['tr', 'tr-TR'], ja: ['ja', 'ja-JP'], ko: ['ko', 'ko-KR'], 'zh-Hans': ['zh-Hans', 'zh-CN'],
 };
 const BUNDLE = 'com.ol1n.doggiowars';
+/** Android balíček v Google Play (liší se od iOS bundle id, viz docs/release.md) */
+const PLAY_PACKAGE = 'com.ol1n.doggiowarsgame';
 const URLS = {
   privacy: 'https://lioilsources.github.io/BabylonWars/privacy.html',
   support: 'https://lioilsources.github.io/BabylonWars/support.html',
@@ -153,7 +155,7 @@ async function android(): Promise<void> {
   // supply bez existujícího vydání padá („Could not find release for version code“):
   // s PLAY_AAB nahraje build jako koncept vydání (PLAY_TRACK, výchozí internal: produkce u nové appky hlásí „Precondition check failed“) (nic se nezveřejní).
   const aab = process.env.PLAY_AAB;
-  execFileSync('fastlane', ['supply', '--json_key', env('PLAY_JSON_KEY'), '--package_name', BUNDLE,
+  execFileSync('fastlane', ['supply', '--json_key', env('PLAY_JSON_KEY'), '--package_name', PLAY_PACKAGE,
     '--metadata_path', md, '--skip_upload_apk', 'true', '--skip_upload_changelogs', 'true',
     '--track', process.env.PLAY_TRACK ?? 'internal',
     ...(aab ? ['--aab', aab, '--release_status', 'draft'] : ['--skip_upload_aab', 'true'])],

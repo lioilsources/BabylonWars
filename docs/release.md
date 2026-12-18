@@ -7,7 +7,8 @@ zkopíruje do `ios/App/App/public` a `android/app/src/main/assets/public`
 | | |
 |---|---|
 | Název | DoggioWars |
-| Bundle / applicationId | `com.ol1n.doggiowars` |
+| iOS bundle id | `com.ol1n.doggiowars` |
+| Android applicationId (Play) | `com.ol1n.doggiowarsgame`: balíček `com.ol1n.doggiowars` vznikl v osobním Play účtu a i po převodu do Ol1n zůstal zamčený na uzavřený test (12 testerů, 14 dní) |
 | Cena | zdarma, bez nákupů a reklam |
 | Kategorie | Hry → Akční |
 | Privacy URL | https://lioilsources.github.io/BabylonWars/privacy.html |

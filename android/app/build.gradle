@@ -9,7 +9,7 @@ android {
     namespace = "com.ol1n.doggiowars"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "com.ol1n.doggiowars"
+        applicationId "com.ol1n.doggiowarsgame"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         // CI přepisuje z tagu: -PversionName=1.2.3 -PversionCode=<run>
