@@ -68,8 +68,24 @@ function ios(): void {
   const review: Record<string, string> = {
     first_name: 'Oldrich', last_name: 'Vorechovsky', email_address: 'business@olin.now', demo_required: 'false',
     phone_number: env('ASC_REVIEW_PHONE'), // telefon je povinný; jen v .env, ne v repu
-    notes: 'No account or login. Single-player works offline; fly with on-screen controls or a gamepad. '
-      + 'Optional online play (Play together, Invite): players get generated names (Pilot 42) and can only send six predefined quick messages, there is no free chat.',
+    // Odpovědi na App Review 2.1 (Information Needed, 17. 12. 2026), body 2–7; ASC je chce v Notes.
+    notes: [
+      'PURPOSE AND AUDIENCE: DoggioWars is an arcade flying shooter for players 13+. You pilot a small flying ship over floating '
+        + 'voxel islands, fight fantasy monsters (dragons) and other players\' ships with a cannon, and defend your island. '
+        + 'It offers quick, free, account-free action sessions on phone, tablet or with a gamepad.',
+      'HOW TO USE: No login, account or sample files are needed. Launch the app and tap Fly solo for single-player '
+        + '(works offline). Left stick or drag = fly, right side = aim, fire button = cannon; a gamepad also works. '
+        + 'Online play: Play together on the start screen (join or open a public room), or Invite in the menu (QR code or link). Players get '
+        + 'generated names (Pilot 42) and can send only six predefined quick messages; there is no free chat and no '
+        + 'user-generated content, so no reporting or blocking is needed.',
+      'EXTERNAL SERVICES: Only our own multiplayer and leaderboard server on Cloudflare Workers (Durable Objects, D1 '
+        + 'database in the EU). It stores an anonymous random player id and scores. No third-party SDKs, no analytics, '
+        + 'no ads, no authentication or payment providers, no AI services.',
+      'REGIONS: The app works the same in all regions; only the UI language follows the device.',
+      'REGULATED OR THIRD-PARTY MATERIAL: None. Art and sounds are our own or licensed under CC BY-SA 4.0; authors are '
+        + 'credited in Settings > About and licenses.',
+      'IN-APP PURCHASES: None. The app is free, with no purchases and no ads.',
+    ].join('\n\n'),
   };
   for (const [k, v] of Object.entries(review)) write(join(md, 'review_information', `${k}.txt`), v);
   for (const [lang, [loc]] of Object.entries(LOCALES)) {
