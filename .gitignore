@@ -5,3 +5,15 @@ dist/
 .DS_Store
 .wrangler/
 .dev.vars
+# devconv:start
+.env.*
+!.env.example
+*.p8
+*.p12
+*.jks
+key.properties
+.claude/settings.local.json
+CLAUDE.local.md
+.astro/
+.svelte-kit/
+# devconv:end

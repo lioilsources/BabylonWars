@@ -2,7 +2,7 @@
 
 Webová verze hry DoggioWars (Luanti): TypeScript + Babylon.js, plné 6DoF a náklon horizontu.
 Plán: `Prompts/00-PLAN-web-engine.md` (fáze F0–F7, každá končí akceptací hraním).
-Návrh multiplayeru (čeká na rozhodnutí vlastníka): `Prompts/01-PLAN-multiplayer.md` (fáze M0–M8).
+Multiplayer (Cloudflare Durable Objects + D1, `server/`): `Prompts/01-PLAN-multiplayer.md`, fáze M0–M8 jsou v kódu (M0–M7, M8 pravidla obchodů); zbytek viz plán. Ovladač a gyro: `Prompts/02-*`, `03-*` (hotovo). Média: `Prompts/04-*`.
 
 Odchylka od lang.md: komentáře v kódu česky (jako zdrojové repo DoggioWars, plán to tak určuje).
 
@@ -11,7 +11,7 @@ Odchylka od lang.md: komentáře v kódu česky (jako zdrojové repo DoggioWars,
 
 ## Vrstvy
 - `src/sim/`, `src/voxel/`, `src/gen/` — čisté, bez `@babylonjs/*` a DOM (vynucuje ESLint).
-- `src/game/` — Babylon, vstupy, HUD. `src/workers/` — chunk worker.
+- `src/game/` — Babylon, vstupy, HUD. `src/workers/` — chunk worker. `src/net/` — sdílená logika místností. `server/` — Cloudflare Worker (`wrangler.jsonc`), vlastní `package.json`.
 - Laditelné konstanty: `src/sim/constants.ts` (1:1 z Lua), klient `TUNING` v `src/game/settings.ts`.
 - Ovladač: mapování jen v `src/game/input/gamepad-map.ts`, gyro `gyro-aim.ts`; popis a pasti `docs/gamepad.md`.
 
